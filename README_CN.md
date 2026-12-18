@@ -156,6 +156,38 @@
 
 ---
 
+## 使用松下官方实时 LUT / 自定义 `.cube` LUT（SD 卡直读教程）
+
+松下俱乐部（LUMIX Club）/ **LUMIX Lab** 提供的实时 LUT，以及网上任意标准 3D `.cube` LUT（支持 `17×17×17` / `33×33×33` / `65×65×65`，Rec.709 或 V-Log 均支持），都可以直接放到 SD 卡里由 GX9 机内自动编译成 Venus Engine 原生 9×9×9 硬件 3D LUT，实时取景、直出 JPEG 与 4K/片门全开录像全链路生效：
+
+1. **下载 LUT 文件**
+   - 从 **松下俱乐部 / LUMIX Lab** 或创作者分享处下载 **`.cube`** 格式的 3D LUT 文件；
+   - *(注意：如果下载的是松下 `.vlt` 格式，需先在达芬奇或转换工具中导出为标准 `.cube` 格式，NOVA 直接解析标准 `.cube`)*。
+2. **重命名并拷入 SD 卡 `LUTS/` 目录**
+   - 在 SD 卡根目录新建 **`LUTS`** 文件夹（与 `DCIM/` 同级）；
+   - 将 `.cube` 文件拷进 `LUTS/`，并**改名为简短英文/数字 8.3 文件名 + `.CUB` 后缀**（最多 8 个英文/数字字符，不要包含中文或空格，以兼容 GX9 原厂 FAT 8.3 文件系统），例如：
+     ```text
+     SD 卡根目录/
+     ├── DCIM/
+     ├── GX9LDR.BIN
+     ├── NOVAZH.BIN
+     ├── NOVALUTS.BIN
+     └── LUTS/
+         ├── KODAK238.CUB
+         ├── FUJICC.CUB
+         └── VLOG709.CUB
+     ```
+   - *(可选)* 也支持直接把预转换好的 `.GX3` 文件（命名为 `LUT01.GX3` ~ `LUT16.GX3`）放在 SD 卡根目录。
+3. **在 GX9 NOVA 菜单中启用**
+   - 长按 `MENU/SET` 呼出 NOVA → 进入 **`实时 LUT`**（每次打开菜单时 NOVA 都会自动重新扫描 `LUTS/` 文件夹）。
+   - 向下翻到列表底部的 **`SD 卡`** 分组，就能看到你刚刚拷入的所有 LUT，按 **`SET`** 键加载（首次机内编译约需 1~2 秒，之后自动缓存）。
+   - **选对底片类型（Base）**：
+     - **普通 Rec.709 / 照片风格 LUT**（绝大多数胶片/滤镜 LUT）：底片保持 **`相机风格`**；
+     - **V-Log / V-Log L 还原 LUT**（松下官方 V-Log 转 Rec.709 或电影灰片 LUT）：底片选 **`V-Log L`**（文件名或 `TITLE` 含 `VLOG` / `V-LOG` / `V709` 时 NOVA 会自动识别，也可按需手动切换）。
+   - 按左右键或进入 `微调` 调节 **不透明度（0~100%）**，退出菜单即可实时取景拍摄！
+
+---
+
 ## 从源码编译
 
 1. 安装 **LLVM/Clang**（支持 `armv7-none-eabi`）、**Python 3.10+** 与 **Pillow**（`pip install pillow`），并将上游 [frxncyyy/nova](https://github.com/frxncyyy/nova) 放在工作区同级 `nova-zh-cn/` 目录。

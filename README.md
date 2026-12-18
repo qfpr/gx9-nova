@@ -184,6 +184,37 @@ Safely eject the SD card and insert it into the GX9.
 
 ---
 
+## Using Panasonic Real-Time LUTs & Custom `.cube` LUTs (SD Card)
+
+You can load official **Panasonic LUMIX Lab / LUMIX Club** Real-Time LUTs or any standard third-party 3D `.cube` LUT (`17×17×17`, `33×33×33`, or `65×65×65`, Rec.709 or V-Log) directly from your SD card — NOVA compiles them in-camera into Venus Engine's native 9×9×9 hardware 3D LUT with live preview, JPEG, and video support:
+
+1. **Download LUTs**:
+   - Download `.cube` files from **Panasonic LUMIX Lab / LUMIX Club** (note: if a package provides `.vlt` format, export/convert it to standard `.cube` first — `.cube` is directly supported), or use any standard creative/film `.cube` LUT.
+2. **Prepare & Copy to SD Card**:
+   - Create a **`LUTS`** folder in the SD card root (`A:\LUTS\`, next to `DCIM/`).
+   - Copy your `.cube` files into `LUTS/` and **use short ASCII 8.3 filenames with `.CUB` extension** (max 8 English letters/digits + `.CUB`, no spaces or CJK characters — required by GX9's FAT 8.3 driver), e.g.:
+     ```text
+     SD_CARD/
+     ├── DCIM/
+     ├── GX9LDR.BIN
+     ├── NOVAZH.BIN
+     ├── NOVALUTS.BIN
+     └── LUTS/
+         ├── KODAK238.CUB
+         ├── FUJICC.CUB
+         └── VLOG709.CUB
+     ```
+   - *(Optional)* Pre-converted `.GX3` LUTs (`LUT01.GX3` – `LUT16.GX3`) can also be placed directly in the SD card root.
+3. **Enable in NOVA**:
+   - Open NOVA (**long-press `MENU/SET`**) → enter **`Live LUT`** (`实时 LUT`). NOVA automatically rescans `A:\LUTS\` every time the menu opens.
+   - Scroll down to the **`Card`** (`SD 卡`) section at the bottom of the list and press **`SET`** to load your LUT (first-time conversion takes ~1–2 s and is cached in RAM).
+   - **Select the matching Base** (press **`Left` / `Right`** on the LUT or check the right-hand info panel):
+     - **Rec.709 / Photo Style LUTs** (most film & creative LUTs): use **`Camera style`** (`相机风格`).
+     - **V-Log / V-Log L LUTs** (e.g., Panasonic V-Log → Rec.709 cinema LUTs): use **`V-Log L`** (NOVA auto-detects filenames/titles containing `VLOG`, `V-LOG`, or `V709`, and you can toggle it manually per LUT).
+   - Adjust **Opacity** (`0–100%`) as needed — your custom LUT now runs live in the EVF/LCD, full-res JPEGs, and 4K/Open Gate video!
+
+---
+
 ## Building from Source
 
 1. Install **LLVM/Clang** (`armv7-none-eabi` target), **Python 3.10+** with **Pillow** (`pip install pillow`), and clone upstream **[frxncyyy/nova](https://github.com/frxncyyy/nova)** alongside this repository (expected path `nova-zh-cn/` in the parent workspace).
