@@ -1,0 +1,49 @@
+# Prebuilt binaries for GitHub Releases (upload manually to Releases, do not commit to git)
+release_assets/
+
+# Build outputs & caches
+_build/
+build/
+dist/
+*.o
+*.elf
+*.apk
+*.dex
+*.ap_
+*.idsig
+*.keystore
+*.jks
+*.key
+*.pem
+__pycache__/
+*.py[cod]
+
+# Proprietary camera firmware, flash dumps, SD card images, and personal media (NEVER commit)
+*.img
+*.RW2
+*.rw2
+*.RAW
+*.raw
+*.JPG
+*.jpg
+*.MP4
+*.mp4
+GX9__*.bin
+program*.bin
+gx9_flash*.bin
+gx9_nvram*.bin
+gx9_factory*.bin
+ram*.bin
+GX9LDR.BIN
+NOVAZH.BIN
+NOVALUTS.BIN
+NOVA.CFG
+GX9EXT.CFG
+GX9BOOT.BIN
+GX9RCP.BIN
+
+# OS / IDE artifacts
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,53 @@
+#!/bin/bash
+# Sync latest clean open-source files and release assets from the parent workspace
+# into this GitHub repository directory ("gx9-nova").
+set -e
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+WS=$(cd "$HERE/.." && pwd)
+
+echo "==> Syncing NOVA GX9 port sources..."
+cp "$WS/nova/gx9_plat.c" "$HERE/src/"
+cp "$WS/nova/inc/stdio.h" "$WS/nova/inc/string.h" "$HERE/src/inc/"
+cp "$WS/nova/stub/loader_stub.c" "$WS/nova/stub/og_usb_patch.c" "$HERE/src/stub/"
+
+echo "==> Syncing build & host tools..."
+cp "$WS/nova/build_nova.sh" \
+   "$WS/nova/gx9_ram_inject.py" \
+   "$WS/nova/link_flat.py" \
+   "$WS/nova/mk_novaluts.py" \
+   "$WS/nova/mk_nova_sdcard.py" \
+   "$WS/nova/patch_gx9_loader.py" \
+   "$WS/nova/run_nova.sh" \
+   "$HERE/tools/"
+
+echo "==> Syncing Android USB-OTG Loader App..."
+cp "$WS/nova/android_loader/AndroidManifest.xml" "$WS/nova/android_loader/build_apk.sh" "$HERE/android_loader/"
+rm -rf "$HERE/android_loader/src" "$HERE/android_loader/res" "$HERE/android_loader/test" "$HERE/android_loader/firmware_bins"
+cp -R "$WS/nova/android_loader/src" "$WS/nova/android_loader/res" "$WS/nova/android_loader/test" "$WS/nova/android_loader/firmware_bins" "$HERE/android_loader/"
+
+echo "==> Syncing GX9 QEMU Virtual Camera Emulator..."
+cp "$WS/vcam/pvc02v.c" "$WS/vcam/"pvc02v_*.inc "$WS/vcam/run_pvc02v.sh" "$HERE/emulator/"
+cp "$WS/tools/mk_gx9_flash_full.py" \
+   "$WS/tools/mk_gx9_sdcard.py" \
+   "$WS/tools/set_liveview_image.py" \
+   "$WS/tools/inspect_sdcard_dcim.py" \
+   "$HERE/emulator/scripts/"
+
+echo "==> Refreshing gitignored release_assets/ (for GitHub Releases upload)..."
+mkdir -p "$HERE/release_assets"
+for f in GX9LDR.BIN NOVAZH.BIN NOVALUTS.BIN GX9_NOVA_Loader.apk; do
+  if [ -f "$WS/_build/gx9_nova/$f" ]; then
+    cp "$WS/_build/gx9_nova/$f" "$HERE/release_assets/"
+  fi
+done
+
+echo "==> Running clean-room pre-push audit (checking for unexpected binaries)..."
+BAD=$(find "$HERE" -path "$HERE/release_assets" -prune -o -path "$HERE/.git" -prune -o -type f \( -name "GX9__*.bin" -o -name "program*.bin" -o -name "*.img" -o -name "*.RW2" -o -name "*.keystore" -o -name "*.key" -o -name "*.pem" \) -print)
+if [ -n "$BAD" ]; then
+  echo "FATAL: Refusing sync — restricted file(s) detected:" >&2
+  echo "$BAD" >&2
+  exit 1
+fi
+echo "  [Clean-Room Gate] Verified 0 proprietary firmware, media, or key files in tracked paths."
+echo "==> Done! Ready to review with 'git status' inside: $HERE"

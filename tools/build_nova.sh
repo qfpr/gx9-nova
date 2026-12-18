@@ -1,0 +1,613 @@
+#!/bin/bash
+# Build REAL NOVA-CN (nova-zh-cn) for GX9 QEMU:
+#   1. Tiny Flash SD-Loader Stub (0x04760000) -> loads A:\GX9LDR.BIN into 0x1E000000
+#   2. Full real nova-zh-cn C sources + nova/gx9_plat.c -> _build/gx9_nova/GX9LDR.BIN
+#   3. A:\NOVAZH.BIN (Chinese strings + 7 font sizes)
+#   4. Patched copies of program.bin + gx9_flash_full.bin + FAT16 SD image with GX9LDR.BIN & NOVAZH.BIN
+set -e
+HERE=$(cd "$(dirname "$0")/.." && pwd)
+NOVA="$HERE/nova-zh-cn/developer"
+OUT="$HERE/_build/gx9_nova"
+OBJ="$OUT/obj"
+mkdir -p "$OUT" "$OBJ"
+
+CFLAGS=(
+  -target armv7-none-eabi
+  -mcpu=cortex-a7
+  -mthumb
+  -O2
+  -ffreestanding
+  -nostdlib
+  -fno-builtin
+  -fno-stack-protector
+  -fno-jump-tables
+  -fno-unwind-tables
+  -fno-asynchronous-unwind-tables
+  -w
+)
+
+echo "==> [1/5] Compiling Flash SD-Loader Stub (0x04760000) & USB OG Trampoline (0x04760A00)..."
+clang "${CFLAGS[@]}" -c "$HERE/nova/stub/loader_stub.c" -o "$OBJ/loader_stub.o"
+python3 "$HERE/nova/link_flat.py" 0x04760000 "$OUT/loader_stub.bin" "$OBJ/loader_stub.o"
+clang "${CFLAGS[@]}" -c "$HERE/nova/stub/og_usb_patch.c" -o "$OBJ/og_usb_patch.o"
+python3 "$HERE/nova/link_flat.py" 0x04760A00 "$OUT/og_usb_patch.bin" "$OBJ/og_usb_patch.o"
+
+echo "==> [2/5] Generating A:\\NOVAZH.BIN + A:\\NOVALUTS.BIN..."
+if [ ! -f "$OUT/NOVAZH.BIN" ]; then
+  python3 "$NOVA/cn/tools/mkzh.py" -o "$OUT/NOVAZH.BIN"
+fi
+if [ ! -f "$OUT/NOVALUTS.BIN" ]; then
+  python3 "$HERE/nova/mk_novaluts.py" "$OUT/NOVALUTS.BIN"
+fi
+
+echo "==> [3/5] Compiling REAL nova-zh-cn C modules for ARMv7 Cortex-A7..."
+NFLAGS=(
+  "${CFLAGS[@]}"
+  -DCUBE_HOST
+  -DCN_HOST
+  -DNOVA_NO_S9
+  -I"$HERE/nova/inc"
+  -I"$NOVA/cn/src"
+  -I"$NOVA/src"
+)
+
+SRCS=(
+  "$HERE/nova/gx9_plat.c"
+  "$NOVA/src/gfx.c"
+  "$NOVA/src/menu.c"
+  "$NOVA/src/pages.c"
+  "$NOVA/src/feat.c"
+  "$NOVA/src/looks.c"
+  "$NOVA/src/assets.c"
+  "$NOVA/src/lut3d.c"
+  "$NOVA/src/cube.c"
+  "$NOVA/src/ui.c"
+  "$NOVA/src/can.c"
+  "$NOVA/src/filmdb.c"
+  "$NOVA/src/lutc.c"
+  "$NOVA/src/g9menu.c"
+  "$NOVA/cn/src/cn.c"
+  "$NOVA/cn/src/cn_hooks.c"
+  "$NOVA/cn/src/i18n_renamed.c"
+  "$NOVA/cn/host/stubs.c"
+)
+
+OBJS=()
+for src in "${SRCS[@]}"; do
+  base=$(basename "$src" .c)
+  obj="$OBJ/${base}.o"
+  if [ "$base" = "feat" ]; then
+    # Route feat_apply_video() & br_apply() to GX9-native implementations in gx9_plat.c
+    # without touching nova-zh-cn/ (eliminates GX80 hardcoded fn calls 0x00341302/0x0033c83a/0x0033dca8).
+    python3 - <<'PYEOF' "$src" "$OBJ/feat_gx9.c"
+import sys
+s = open(sys.argv[1]).read()
+s = s.replace("static void br_apply(void)", "extern void gx9_br_apply(void);\nstatic void gx80_br_apply_unused(void)", 1)
+s = s.replace("br_apply();", "gx9_br_apply();")
+s = s.replace("void feat_apply_video(void)", "static void gx80_feat_apply_video_unused(void)", 1)
+s = s.replace("{9,16} };", "{9,16}, {3,4} };", 1)
+s = s.replace("cfg.guides > 8", "cfg.guides > 9", 1)
+s = s.replace("X(guides,0,8)", "X(guides,0,9)", 1)
+assert "X(c24,0,3)" in s and "X(lang,0,NOVA_LANG_MAX)" in s
+s = s.replace("X(c24,0,3)", "X(c24,0,1)", 1)
+s = s.replace("X(lang,0,NOVA_LANG_MAX)", "X(lang,0,1)", 1)
+assert "cfg.touch = 1;" in s
+s = s.replace("cfg.touch = 1;", "cfg.touch = 1; cfg.live = 1;", 1)
+assert "void feat_apply_engine(void)\n{\n" in s
+s = s.replace("void feat_apply_engine(void)\n{\n", "void feat_apply_engine(void)\n{\n    cfg.live = 1;\n", 1)
+assert "    if (cfg.look > look_count()) cfg.look = 0;\n" in s
+s = s.replace("    if (cfg.look > look_count()) cfg.look = 0;\n", "    cfg.live = 1; if (cfg.c24 > 1) cfg.c24 = 1; if (cfg.lang != 1) cfg.lang = 0;\n    if (cfg.look > look_count()) cfg.look = 0;\n", 1)
+s = s.replace("    if (cfg.cinelike) feat_apply_native();\n", "", 1)
+s = s.replace(
+    'og_is24c() ? "Open gate 4:3 24.00p on: re-enter movie mode" : "Open gate 4:3 23.98p on: re-enter movie mode"',
+    '"Open Gate 4:3 30p \\xe5\\xb7\\xb2\\xe5\\xbc\\x80\\xe5\\x90\\xaf\\xef\\xbc\\x88MP4 4K 30p \\xe7\\x94\\x9f\\xe6\\x95\\x88\\xef\\xbc\\x89"'
+)
+s += "\nvoid gx9_set_status(const char *m) { set_status(m); }\n"
+open(sys.argv[2], "w").write(s)
+PYEOF
+    clang "${NFLAGS[@]}" -Wno-unused-function -c "$OBJ/feat_gx9.c" -o "$obj" &
+  elif [ "$base" = "pages" ]; then
+    # Remove disabled GX80-only items (Hidden quality FHD ALL-I & USB webcam) and inject
+    # GX9-native imaging extensions (Organic IQ, Split Toning, V-Log View Assist)
+    # without touching nova-zh-cn/.
+    python3 - <<'PYEOF' "$src" "$OBJ/pages_gx9.c"
+import sys
+s = open(sys.argv[1]).read()
+drop = (
+    '{"Hidden quality",',
+    '{"USB webcam",',
+    '{"Webcam: camera HUD',
+    '{"Ultraviolet",',
+    '{"Audio", IT_HEADER,',
+    '{"Auto level control off",',
+    '{"Camera menu theme",',
+    '{"Grain type",',
+    '{"Look colour",',
+    '{"Start-up indicator",',
+    '{"Apply instantly",',
+    'G9P_TOOLS_ITEMS,',
+    '{"Photo Styles", IT_HEADER,',
+    '{"Cinelike D / V in Photo Style",',
+    '{"L.Monochrome D in Photo Style",',
+)
+s = "".join(l for l in s.splitlines(True) if not any(k in l for k in drop))
+
+gx9_defs = """
+extern int gx9_organic_iq, gx9_split_hi, gx9_split_sh, gx9_split_str, gx9_vlog_assist, gx9_jpeg_hq, gx9_hl_protect;
+extern int gx9_recipe_idx, gx9_comp_guide, gx9_grain_iso_atten, gx9_shutter_flash, gx9_ab_mode, gx9_screen_lock, gx9_boot_mode, gx9_batt_hud;
+extern int gx9_bw_filter, gx9_awb_lock;
+extern void gx9_ext_changed(void);
+extern void gx9_awb_lock_changed(void);
+extern void gx9_recipe_apply(void);
+extern void gx9_recipe_save_slot(int slot);
+extern const char *gx9_recipe_name(void);
+extern void gx9_boot_save_default(void);
+extern void gx9_boot_restore_default(int show_toast);
+extern const char *gx9_batt_text(int with_volt, int two_dec);
+static void gx9_ext_ui_changed(item *it) { (void)it; gx9_ext_changed(); }
+static void gx9_awb_ui_changed(item *it) { (void)it; gx9_awb_lock_changed(); }
+static void gx9_recipe_ui_changed(item *it) { (void)it; gx9_recipe_apply(); }
+static void gx9_recipe_save1(item *it) { (void)it; gx9_recipe_save_slot(0); }
+static void gx9_recipe_save2(item *it) { (void)it; gx9_recipe_save_slot(1); }
+static const char *inf_gx9_recipe(item *it) { (void)it; return gx9_recipe_name(); }
+static const char *inf_gx9_batt(item *it) { (void)it; return gx9_batt_text(1, 1); }
+static void gx9_boot_save_act(item *it) { (void)it; gx9_boot_save_default(); }
+static void gx9_boot_rest_act(item *it) { (void)it; gx9_boot_restore_default(1); }
+static const char *const GX9_ORG[] = {"关闭", "轻度", "电影", "无降噪"};
+static const char *const GX9_JHQ[] = {"关闭", "精细 95%", "极高 98%"};
+static const char *const GX9_HL[]  = {"关闭", "轻度", "标准", "强"};
+static const char *const GX9_TINT[] = {"关闭", "琥珀", "青蓝", "胶片绿", "暖红", "冷蓝", "洋红"};
+static const char *const GX9_RECIPES[] = {"关闭", "富士负片", "人像暖调", "电影青橙", "富士清透", "暗调正片", "徕卡黑白", "自定义 1", "自定义 2"};
+static const char *const GX9_GATTEN[] = {"关闭", "标准", "强"};
+static const char *const GX9_AB[] = {"关闭", "按住 DISP.", "按住 Fn1"};
+static const char *const GX9_COMP[] = {"关闭", "对角线", "两对角线", "比例曲线 左上", "比例曲线 右上", "比例曲线 右下", "比例曲线 左下"};
+static const char *const GX9_SFLASH[] = {"关闭", "白色", "黄色", "红色"};
+static const char *const GX9_BOOTM[] = {"自动恢复上次", "固定开机默认"};
+static const char *const GX9_LANGS[] = {"简体中文", "English"};
+static const char *const GX9_BHUD[] = {"关闭", "电量 %", "电量 % + 电压"};
+static const char *const GX9_BWF[]  = {"关闭", "黄滤镜", "橙滤镜", "红滤镜", "绿滤镜"};
+static item it_gx9_split[] = {
+ {"高光色调", IT_CHOICE, FL_NEW, IC_GRADIENT, &gx9_split_hi, GX9_TINT, N(GX9_TINT), 0,0,0,0, gx9_ext_ui_changed, 0, "3D LUT 高光与阴影分离色调", 0},
+ {"阴影色调", IT_CHOICE, FL_NEW, IC_GRADIENT, &gx9_split_sh, GX9_TINT, N(GX9_TINT), 0,0,0,0, gx9_ext_ui_changed, 0, "3D LUT 高光与阴影分离色调", 0},
+ {"色调强度", IT_INT, FL_NEW, IC_TUNE, &gx9_split_str, 0,0, 0,100,10,"%", gx9_ext_ui_changed, 0, "3D LUT 高光与阴影分离色调", 0},
+};
+static const page pg_gx9_split = {"分离色调", IC_GRADIENT, it_gx9_split, N(it_gx9_split), 0};
+static item it_gx9_recipe[] = {
+ {"选择配方", IT_CHOICE, FL_NEW, IC_FILTER_VINTAGE, &gx9_recipe_idx, GX9_RECIPES, N(GX9_RECIPES), 0,0,0,0, gx9_recipe_ui_changed, 0, "一键打包加载胶片、颗粒、色调、分离色调与白平衡偏移", 0},
+ {"保存至自定义 1", IT_ACTION, FL_NEW, IC_SAVE, 0, 0,0, 0,0,0,0, gx9_recipe_save1, 0, "将当前色彩、颗粒、色调与白平衡保存为自定义配方", 0},
+ {"保存至自定义 2", IT_ACTION, FL_NEW, IC_SAVE, 0, 0,0, 0,0,0,0, gx9_recipe_save2, 0, "将当前色彩、颗粒、色调与白平衡保存为自定义配方", 0},
+};
+static const page pg_gx9_recipe = {"胶片配方", IC_FILTER_VINTAGE, it_gx9_recipe, N(it_gx9_recipe), 0};
+"""
+
+anchor_looks = "static item it_looks[] = {"
+assert anchor_looks in s
+s = s.replace(anchor_looks, gx9_defs + "\n" + anchor_looks, 1)
+
+anchor_looks_hdr = '{"Looks", IT_HEADER,'
+assert anchor_looks_hdr in s
+idx = s.index("\n", s.index(anchor_looks_hdr)) + 1
+cine_row = ' {"Cinelike D 平坦曲线", IT_TOGGLE, FL_EXP, IC_SHOW_CHART, &cfg.cinelike, 0,0, 0,0,0,0, look_changed, 0, "未选胶片、LUT 与色调调节时，应用高动态范围平坦曲线", 0},\n'
+s = s[:idx] + cine_row + s[idx:]
+
+anchor_lut = '{"Live LUT", IT_SUB'
+assert anchor_lut in s
+idx = s.index("\n", s.index(anchor_lut)) + 1
+recipe_row = ' {"胶片配方", IT_SUB, FL_NEW, IC_FILTER_VINTAGE, 0, 0,0, 0,0,0,0, 0, &pg_gx9_recipe, "一键打包加载胶片、颗粒、色调、分离色调与白平衡偏移", inf_gx9_recipe},\n'
+s = s[:idx] + recipe_row + s[idx:]
+
+anchor_mix = '{"Colour mixer", IT_SUB'
+assert anchor_mix in s
+idx = s.index("\n", s.index(anchor_mix)) + 1
+split_row = (
+    ' {"分离色调", IT_SUB, FL_NEW, IC_GRADIENT, 0, 0,0, 0,0,0,0, 0, &pg_gx9_split, "3D LUT 高光与阴影分离色调", 0},\n'
+    ' {"黑白滤镜", IT_CHOICE, FL_NEW, IC_FILTER_B_AND_W, &gx9_bw_filter, GX9_BWF, N(GX9_BWF), 0,0,0,0, gx9_ext_ui_changed, 0, "用 3D LUT 模拟黑白胶片彩色滤镜（黄 / 橙 / 红 / 绿）", 0},\n'
+    ' {"锁定色温", IT_TOGGLE, FL_NEW, IC_WB_SUNNY, &gx9_awb_lock, 0,0, 0,0,0,0, gx9_awb_ui_changed, 0, "锁定当前自动白平衡色温，防止连拍偏色", 0},\n'
+)
+s = s[:idx] + split_row + s[idx:]
+
+anchor_grain = '{"Grain (photos)",'
+assert anchor_grain in s
+idx = s.index("\n", s.index(anchor_grain)) + 1
+gatten_row = ' {"高感颗粒减弱", IT_CHOICE, FL_NEW, IC_TEXTURE, &gx9_grain_iso_atten, GX9_GATTEN, N(GX9_GATTEN), 0,0,0,0, gx9_ext_ui_changed, 0, "高 ISO 时自动降低颗粒强度，防止暗部噪点叠加", 0},\n'
+s = s[:idx] + gatten_row + s[idx:]
+
+anchor_tex = '{"Texture (video / live)",'
+assert anchor_tex in s
+idx = s.index("\n", s.index(anchor_tex)) + 1
+org_row = ' {"有机画质", IT_CHOICE, FL_NEW, IC_TUNE, &gx9_organic_iq, GX9_ORG, N(GX9_ORG), 0,0,0,0, gx9_ext_ui_changed, 0, "降低数码降噪与白边，保留自然胶片画质", 0},\n'
+jhq_row = ' {"JPEG 画质", IT_CHOICE, FL_NEW, IC_SPEED, &gx9_jpeg_hq, GX9_JHQ, N(GX9_JHQ), 0,0,0,0, gx9_ext_ui_changed, 0, "提高静态照片 JPEG 编码质量，保留更多细节与颗粒", 0},\n'
+s = s[:idx] + org_row + jhq_row + s[idx:]
+
+anchor_opts = '{"Options", IT_HEADER,'
+assert anchor_opts in s
+idx = s.index("\n", s.index(anchor_opts)) + 1
+ab_row = ' {"原图对比", IT_CHOICE, FL_NEW, IC_VISIBILITY, &gx9_ab_mode, GX9_AB, N(GX9_AB), 0,0,0,0, gx9_ext_ui_changed, 0, "拍摄时按住指定按键暂时关闭色彩与 LUT，松开立即恢复", 0},\n'
+s = s[:idx] + ab_row + s[idx:]
+
+s = s.replace('"9:16"};', '"9:16", "3:4"};', 1)
+anchor_safe = '{"Safe area",'
+assert anchor_safe in s
+idx = s.index("\n", s.index(anchor_safe)) + 1
+over_rows = (
+    ' {"构图辅助线", IT_CHOICE, FL_NEW, IC_GRID_ON, &gx9_comp_guide, GX9_COMP, N(GX9_COMP), 0,0,0,0, gx9_ext_ui_changed, 0, "在取景画面叠加对角线或四向比例引导曲线", 0},\n'
+    ' {"静音快门闪框", IT_CHOICE, FL_NEW, IC_PHOTO_CAMERA, &gx9_shutter_flash, GX9_SFLASH, N(GX9_SFLASH), 0,0,0,0, gx9_ext_ui_changed, 0, "按下快门拍照时屏幕边缘轻闪，确认静音快门已触发", 0},\n'
+    ' {"电池电量显示", IT_CHOICE, FL_NEW, IC_BATTERY_FULL, &gx9_batt_hud, GX9_BHUD, N(GX9_BHUD), 0,0,0,0, gx9_ext_ui_changed, 0, "在取景画面右上角显示精确电池电量与实时电压", 0},\n'
+)
+s = s[:idx] + over_rows + s[idx:]
+
+anchor_shots = '{"Shutter count",'
+assert anchor_shots in s
+idx = s.index("\n", s.index(anchor_shots)) + 1
+batt_about_row = ' {"电池电量", IT_INFO, FL_LIVE, IC_BATTERY_FULL, 0, 0,0, 0,0,0,0, 0, 0, "实时读取机身电池 ADC 电压并按 2S 电池曲线换算剩余电量", inf_gx9_batt},\n'
+s = s[:idx] + batt_about_row + s[idx:]
+
+anchor_touch = '{"Touch control",'
+assert anchor_touch in s
+idx = s.index("\n", s.index(anchor_touch)) + 1
+lock_row = ' {"防误触锁屏", IT_TOGGLE, FL_NEW, IC_LOCK_OPEN, &gx9_screen_lock, 0,0, 0,0,0,0, 0, 0, "关闭菜单后锁定触屏与方向键（仅保留快门），长按菜单键解锁", 0},\n'
+s = s[:idx] + lock_row + s[idx:]
+
+anchor_g9disp = ' G9P_DISP_ITEMS,   /* G9P */\n'
+assert anchor_g9disp in s
+night_only_row = ' {"Night mode", IT_SUB, FL_EXP, IC_BRIGHTNESS_6, 0, 0,0, 0,0,0,0, 0, &g9p_pg_night, "Monitor and viewfinder in red to keep your eyes dark-adapted; separate for monitor and LVF", g9p_inf_night},\n'
+s = s.replace(anchor_g9disp, night_only_row, 1)
+
+assert '&pg_expo, &pg_focus, &pg_over' in s
+s = s.replace('&pg_expo, &pg_focus, &pg_over', '&pg_expo, &pg_over', 1)
+
+anchor_cfg = '{"NOVA settings",'
+assert anchor_cfg in s
+idx = s.index("\n", s.index(anchor_cfg)) + 1
+boot_rows = (
+    ' {"开机默认状态", IT_CHOICE, FL_NEW, IC_SETTINGS, &gx9_boot_mode, GX9_BOOTM, N(GX9_BOOTM), 0,0,0,0, gx9_ext_ui_changed, 0, "每次启动 NOVA 时自动恢复你保存的常用拍摄与色彩状态", 0},\n'
+    ' {"保存当前为开机默认", IT_ACTION, FL_NEW, IC_SAVE, 0, 0,0, 0,0,0,0, gx9_boot_save_act, 0, "每次启动 NOVA 时自动恢复你保存的常用拍摄与色彩状态", 0},\n'
+    ' {"恢复开机默认", IT_ACTION, FL_NEW, IC_RESTART_ALT, 0, 0,0, 0,0,0,0, gx9_boot_rest_act, 0, "每次启动 NOVA 时自动恢复你保存的常用拍摄与色彩状态", 0},\n'
+)
+s = s[:idx] + boot_rows + s[idx:]
+
+anchor_c24 = '{"4K 24p",'
+assert anchor_c24 in s
+assert 'C24[] = {"Off", "24.00p (crop)", "23.98p full width", "24.00p full width"}' in s
+s = s.replace(
+    'C24[] = {"Off", "24.00p (crop)", "23.98p full width", "24.00p full width"}',
+    'C24[] = {"关闭", "真 24.00p"}',
+    1,
+)
+s = s.replace(
+    'Set Rec Quality 4K 24p first. 24.00p crop, or 23.98/24.00p full width (Aspect Ratio 16:9). Not with Open gate / Hidden quality',
+    '相机录制质量设为 4K 24p 时，将 23.98p 切换为真 24.00p（不与片门全开同用）',
+    1,
+)
+old_lang_row = '{"Language", IT_CHOICE, 0, IC_APPS, &cfg.lang, lang_choices, NOVA_LANG_MAX + 1, 0,0,0,0, lang_changed, 0, "Auto follows the camera\'s language. Translations come from NOVALANG.BIN on the card; without it NOVA stays in English", 0}'
+assert old_lang_row in s
+s = s.replace(
+    old_lang_row,
+    '{"Language", IT_CHOICE, 0, IC_APPS, &cfg.lang, GX9_LANGS, 2, 0,0,0,0, lang_changed, 0, "切换 NOVA 菜单界面语言（简体中文 / English）", 0}',
+    1,
+)
+assert '#define NOVA_VERSION "slim 1"' in s
+s = s.replace('#define NOVA_VERSION "slim 1"', '#define NOVA_VERSION "GX9 V1.0"', 1)
+assert 'return "1.2 + loader v6";' in s
+s = s.replace('return "1.2 + loader v6";', 'return "DC-GX9 V1.5";', 1)
+s = s.replace('{"Off", "4:3 24p"}', '{"Off", "4:3 30p"}', 1)
+s = s.replace('{"Open gate",', '{"\\xe7\\x89\\x87\\xe9\\x97\\xa8\\xe5\\x85\\xa8\\xe5\\xbc\\x80 (Open Gate)",', 1)
+s = s.replace(
+    'Rec Quality 4K 24p + Aspect Ratio 4:3: 3328x2496 24p from the full sensor height (crop 1.11). Not with 4K Photo',
+    'MP4 4K 30p \\xe4\\xb8\\x8b\\xe5\\xbc\\x80\\xe5\\x90\\xaf 3328x2496 4:3 30p \\xe7\\x89\\x87\\xe9\\x97\\xa8\\xe5\\x85\\xa8\\xe5\\xbc\\x80\\xe5\\xbd\\x95\\xe5\\x83\\x8f\\xef\\xbc\\x88\\xe4\\xb8\\x8d\\xe4\\xb8\\x8e 4K \\xe8\\xbf\\x9e\\xe6\\x8b\\x8d\\xe5\\x90\\x8c\\xe7\\x94\\xa8\\xef\\xbc\\x89'
+)
+idx = s.index("\n", s.index(anchor_c24)) + 1
+vlog_row = ' {"V-Log \\xe7\\x9b\\x91\\xe7\\x9c\\x8b\\xe8\\xbf\\x98\\xe5\\x8e\\x9f", IT_TOGGLE, FL_NEW, IC_MONITOR, &gx9_vlog_assist, 0,0, 0,0,0,0, gx9_ext_ui_changed, 0, "\\xe4\\xbd\\xbf\\xe7\\x94\\xa8 V-Log L \\xe6\\x97\\xb6\\xe5\\xb1\\x8f\\xe5\\xb9\\x95\\xe6\\x98\\xbe\\xe7\\xa4\\xba 709 \\xe8\\xbf\\x98\\xe5\\x8e\\x9f\\xe9\\xa2\\x84\\xe8\\xa7\\x88\\xef\\xbc\\x8c\\xe5\\xbd\\x95\\xe5\\x88\\xb6\\xe4\\xbb\\x8d\\xe4\\xbf\\x9d\\xe6\\x8c\\x81\\xe7\\x81\\xb0\\xe7\\x89\\x87", 0},\n'
+s = s[:idx] + vlog_row + s[idx:]
+
+anchor_ecm = '{"Exposure comp. in M",'
+assert anchor_ecm in s
+idx = s.index("\n", s.index(anchor_ecm)) + 1
+hl_row = ' {"\\xe9\\xab\\x98\\xe5\\x85\\x89\\xe4\\xbf\\x9d\\xe6\\x8a\\xa4", IT_CHOICE, FL_NEW, IC_EXPOSURE, &gx9_hl_protect, GX9_HL, N(GX9_HL), 0,0,0,0, gx9_ext_ui_changed, 0, "\\xe5\\xae\\x9e\\xe6\\x97\\xb6\\xe7\\x9b\\x91\\xe6\\xb5\\x8b\\xe9\\xab\\x98\\xe5\\x85\\x89\\xe8\\xbf\\x87\\xe6\\x9b\\x9d\\xe5\\xb9\\xb6\\xe8\\x87\\xaa\\xe5\\x8a\\xa8\\xe5\\xbe\\xae\\xe9\\x99\\x8d\\xe6\\x9b\\x9d\\xe5\\x85\\x89\\xe8\\xa1\\xa5\\xe5\\x81\\xbf\\xef\\xbc\\x8c\\xe4\\xbf\\x9d\\xe6\\x8a\\xa4\\xe9\\xab\\x98\\xe5\\x85\\x89\\xe7\\xbb\\x86\\xe8\\x8a\\x82", 0},\n'
+s = s[:idx] + hl_row + s[idx:]
+
+open(sys.argv[2], "w").write(s)
+PYEOF
+    clang "${NFLAGS[@]}" -Wno-unused-const-variable -Wno-unused-function -c "$OBJ/pages_gx9.c" -o "$obj" &
+  elif [ "$base" = "ui" ]; then
+    python3 - <<'PYEOF' "$src" "$OBJ/ui_gx9.c"
+import sys
+s = open(sys.argv[1]).read()
+old_batt = (
+    '    { int bars = p_battery_bars(); if (bars >= 0) { int pct = bars >= 3 ? 100 : bars * 33, x = rx - 25, y = by + bh / 2 - 6; u32 c = pct <= 10 ? C_RED : pct <= 33 ? C_ACCENT : C_TEXT2;\n'
+    '        g_rframe(x, y, 22, 12, 3, 1, ui_gray(120)); g_fill(x + 22, y + 4, 2, 4, ui_gray(120)); int w = pct <= 0 ? 0 : 2 + pct * 16 / 100; if (w) g_rrect(x + 2, y + 2, w, 8, 1, c); rx -= 25 + 12; } }'
+)
+assert old_batt in s
+new_batt = (
+    '    { extern int gx9_batt_pct(void); extern const char *gx9_batt_text(int with_volt, int two_dec);\n'
+    '      int pct = gx9_batt_pct(); if (pct >= 0) {\n'
+    '        u32 c = pct <= 15 ? C_RED : pct <= 30 ? C_ACCENT : C_TEXT2;\n'
+    '        const char *bt = gx9_batt_text(1, 0);\n'
+    '        rx -= g_textb_r(&F_XS, rx, by + bh / 2 + 5, bt, c, 0) + 6;\n'
+    '        int x = rx - 25, y = by + bh / 2 - 6;\n'
+    '        g_rframe(x, y, 22, 12, 3, 1, ui_gray(120)); g_fill(x + 22, y + 4, 2, 4, ui_gray(120));\n'
+    '        int w = pct <= 0 ? 0 : 2 + pct * 16 / 100; if (w) g_rrect(x + 2, y + 2, w, 8, 1, c);\n'
+    '        rx -= 25 + 12;\n'
+    '    } }'
+)
+s = s.replace(old_batt, new_batt, 1)
+open(sys.argv[2], "w").write(s)
+PYEOF
+    clang "${NFLAGS[@]}" -c "$OBJ/ui_gx9.c" -o "$obj" &
+  elif [ "$base" = "cn_hooks" ]; then
+    python3 - <<'PYEOF' "$src" "$OBJ/cn_hooks_gx9.c"
+import sys
+s = open(sys.argv[1]).read()
+extra_glyph = """
+extern const font F_XS, F_SM, F_MD, F_MDB, F_LG, F_ROW, F_XL, F_S9L;
+static const u8 g_tan_f0[] = {0x81,0x0d,0x04,0x80,0x07,0x4f,0x08,0x82,0x0d,0x03,0x80,0x07,0x09,0x82,0x08,0x07,0x82,0x0d,0x03,0x80,0x07,0x09,0x82,0x08,0x07,0x80,0x05,0x2f,0x0c,0x07,0x09,0x82,0x08,0x07,0x82,0x0d,0x03,0x01,0x07,0x4f,0x07,0x82,0x0d,0x03,0x80,0x07,0x09,0x82,0x08,0x07,0x82,0x0d,0x03,0x80,0x07,0x09,0x82,0x08,0x07,0x82,0x0d,0x09,0x17,0x4f,0x07,0x80,0x02,0x09,0x0e,0x0a,0x03,0x87,0x02,0x0c,0x03,0x80,0x01,0x85,0x11,0x83,0x7f,0x06};
+static const u8 g_tan_f1[] = {0x81,0x02,0x0d,0x02,0x8c,0x01,0x0e,0x81,0x02,0x6f,0x01,0x82,0x01,0x0e,0x81,0x02,0x0d,0x84,0x0e,0x01,0x82,0x01,0x0e,0x81,0x02,0x0d,0x84,0x0e,0x01,0x80,0x21,0x0e,0x80,0x01,0x02,0x0d,0x84,0x0e,0x01,0x80,0x04,0x4f,0x03,0x6f,0x01,0x80,0x21,0x0e,0x80,0x01,0x02,0x0d,0x84,0x0e,0x01,0x82,0x01,0x0e,0x81,0x02,0x0d,0x84,0x0e,0x01,0x82,0x01,0x0e,0x81,0x02,0x0d,0x84,0x0e,0x01,0x82,0x01,0x0e,0x80,0x01,0x02,0x6f,0x01,0x82,0x01,0x0e,0x05,0x0b,0x89,0x01,0x13,0x06,0x02,0x8b,0x02,0x82,0x0b,0x7f,0x0f,0x06,0x84,0x08,0x05,0x01,0x84,0x02,0x06,0x05};
+static const u8 g_tan_f2[] = {0x82,0x06,0x0d,0x03,0x90,0x05,0x0e,0x82,0x07,0x7f,0x09,0x84,0x05,0x0e,0x82,0x06,0x0c,0x85,0x0a,0x08,0x84,0x05,0x0e,0x82,0x06,0x0c,0x85,0x0a,0x08,0x84,0x05,0x0e,0x82,0x06,0x0c,0x85,0x0a,0x08,0x82,0x02,0x01,0x05,0x0e,0x80,0x01,0x02,0x06,0x0c,0x85,0x0a,0x08,0x81,0x01,0x5f,0x09,0x06,0x7f,0x08,0x82,0x02,0x01,0x05,0x0e,0x80,0x11,0x06,0x0c,0x85,0x0a,0x08,0x84,0x04,0x0e,0x82,0x06,0x0c,0x85,0x0a,0x08,0x84,0x04,0x0e,0x82,0x06,0x0c,0x85,0x0a,0x08,0x84,0x04,0x0e,0x82,0x06,0x0c,0x85,0x0a,0x08,0x84,0x04,0x0e,0x82,0x06,0x0c,0x85,0x0a,0x08,0x84,0x04,0x0e,0x80,0x01,0x02,0x07,0x7f,0x09,0x84,0x05,0x0f,0x0b,0x0f,0x08,0x8b,0x01,0x0a,0x0d,0x1f,0x0b,0x06,0x02,0x8c,0x0d,0x0b,0x06,0x01,0x8f,0x01,0x83,0x07,0x7f,0x3f,0x04};
+static const u8 g_tan_f3[] = {0x82,0x0b,0x0f,0x02,0x90,0x0a,0x0e,0x82,0x08,0x7f,0x0b,0x84,0x0a,0x0e,0x82,0x07,0x0f,0x02,0x84,0x0e,0x0a,0x84,0x0a,0x0e,0x82,0x07,0x0f,0x02,0x84,0x0e,0x0a,0x82,0x01,0x80,0x0a,0x0e,0x82,0x07,0x0f,0x02,0x84,0x0e,0x0a,0x82,0x5f,0x05,0x07,0x0f,0x02,0x84,0x0e,0x0a,0x84,0x0a,0x0e,0x80,0x11,0x07,0x7f,0x0a,0x84,0x0a,0x0e,0x82,0x07,0x0f,0x02,0x84,0x0e,0x0a,0x84,0x0a,0x0e,0x82,0x07,0x0f,0x02,0x84,0x0e,0x0a,0x84,0x0a,0x0e,0x82,0x07,0x0f,0x02,0x84,0x0e,0x0a,0x84,0x0a,0x0e,0x82,0x07,0x0f,0x02,0x84,0x0e,0x0a,0x84,0x0a,0x0e,0x80,0x05,0x02,0x07,0x0f,0x02,0x84,0x0e,0x0a,0x84,0x0a,0x0f,0x0b,0x0f,0x05,0x07,0x7f,0x0a,0x82,0x06,0x0b,0x1f,0x0e,0x07,0x01,0x8c,0x0c,0x0f,0x0e,0x07,0x01,0x8e,0x08,0x09,0x01,0x81,0x02,0x11,0x86,0x11,0x02,0x86,0x0c,0x7f,0x3f,0x01};
+static const u8 g_tan_f4[] = {0x83,0x09,0x0f,0x0d,0x01,0x96,0x08,0x0f,0x0b,0x83,0x08,0x7f,0x2f,0x0e,0x86,0x08,0x0f,0x0b,0x83,0x07,0x7f,0x2f,0x0c,0x86,0x08,0x0f,0x0b,0x83,0x07,0x0f,0x0a,0x86,0x05,0x0f,0x0c,0x86,0x08,0x0f,0x0b,0x83,0x07,0x0f,0x0a,0x86,0x05,0x0f,0x0c,0x83,0x11,0x80,0x08,0x0f,0x0b,0x83,0x07,0x0f,0x0a,0x86,0x05,0x0f,0x0c,0x83,0x0a,0x6f,0x0e,0x80,0x07,0x0f,0x0a,0x86,0x05,0x0f,0x0c,0x83,0x0a,0x6f,0x0e,0x80,0x07,0x0f,0x0a,0x86,0x05,0x0f,0x0c,0x86,0x08,0x0f,0x0b,0x11,0x02,0x80,0x07,0x7f,0x2f,0x0c,0x86,0x08,0x0f,0x0b,0x83,0x07,0x7f,0x2f,0x0c,0x86,0x08,0x0f,0x0b,0x83,0x07,0x0f,0x0a,0x86,0x05,0x0f,0x0c,0x86,0x08,0x0f,0x0b,0x83,0x07,0x0f,0x0a,0x86,0x05,0x0f,0x0c,0x86,0x08,0x0f,0x0b,0x83,0x07,0x0f,0x0a,0x86,0x05,0x0f,0x0c,0x86,0x08,0x0f,0x0b,0x83,0x07,0x0f,0x0a,0x86,0x05,0x0f,0x0c,0x86,0x08,0x0f,0x0b,0x83,0x07,0x0f,0x0a,0x86,0x05,0x0f,0x0c,0x86,0x08,0x0f,0x0b,0x01,0x06,0x07,0x80,0x07,0x7f,0x2f,0x0c,0x85,0x04,0x0b,0x0f,0x0e,0x1f,0x0d,0x80,0x08,0x7f,0x2f,0x0d,0x83,0x07,0x0e,0x3f,0x0e,0x09,0x03,0x91,0x04,0x2f,0x0b,0x05,0x95,0x0e,0x09,0x03,0x82,0x22,0x11,0x87,0x11,0x22,0x88,0x09,0x7f,0x7f,0x0c,0x88,0x09,0x7f,0x7f,0x0c,0x88,0x09,0x0a,0x07,0x05,0x03,0x02,0x01,0x83,0x01,0x02,0x03,0x04,0x07,0x1a,0x80};
+static const u8 g_tan_f5[] = {0x83,0x0a,0x0c,0x04,0x94,0x0a,0x0e,0x95,0x09,0x0e,0x83,0x0b,0x7f,0x1f,0x02,0x85,0x09,0x0e,0x83,0x0a,0x0c,0x86,0x06,0x0f,0x01,0x85,0x09,0x0e,0x83,0x0a,0x0c,0x86,0x06,0x0f,0x01,0x85,0x09,0x0e,0x83,0x0a,0x0c,0x86,0x06,0x0f,0x01,0x82,0x02,0x01,0x80,0x09,0x0e,0x80,0x01,0x03,0x80,0x0a,0x0c,0x86,0x06,0x0f,0x01,0x82,0x0d,0x6f,0x02,0x0a,0x0c,0x86,0x06,0x0f,0x01,0x82,0x02,0x01,0x80,0x08,0x0e,0x80,0x01,0x03,0x80,0x0a,0x7f,0x1f,0x01,0x85,0x08,0x0e,0x83,0x0a,0x0c,0x86,0x06,0x0f,0x01,0x85,0x08,0x0e,0x83,0x0a,0x0c,0x86,0x06,0x0f,0x01,0x85,0x08,0x0e,0x83,0x0a,0x0c,0x86,0x06,0x0f,0x01,0x85,0x08,0x0e,0x83,0x0a,0x0c,0x86,0x06,0x0f,0x01,0x85,0x08,0x0e,0x83,0x0a,0x0c,0x86,0x06,0x0f,0x01,0x85,0x08,0x0e,0x81,0x02,0x80,0x0b,0x7f,0x1f,0x02,0x85,0x08,0x0e,0x06,0x0b,0x0f,0x01,0x8e,0x01,0x04,0x08,0x0d,0x2f,0x0b,0x01,0x8e,0x0e,0x1f,0x0e,0x0a,0x05,0x01,0x90,0x09,0x0c,0x06,0x01,0x93,0x01,0x84,0x02,0x7f,0x6f,0x02};
+static const u8 g_tan_f7[] = {0x84,0x09,0x0c,0x0b,0x01,0x99,0x09,0x0f,0x08,0x9a,0x08,0x0f,0x06,0x83,0x03,0x7f,0x4f,0x06,0x87,0x08,0x0f,0x06,0x83,0x02,0x7f,0x4f,0x05,0x87,0x07,0x0f,0x06,0x83,0x01,0x0f,0x0b,0x88,0x07,0x0f,0x05,0x87,0x07,0x0f,0x06,0x83,0x01,0x0f,0x0b,0x88,0x07,0x0f,0x05,0x87,0x07,0x0f,0x06,0x83,0x01,0x0f,0x0b,0x88,0x07,0x0f,0x05,0x87,0x07,0x0f,0x06,0x83,0x01,0x0f,0x0b,0x88,0x07,0x0f,0x05,0x83,0x12,0x01,0x80,0x07,0x0f,0x06,0x80,0x01,0x03,0x02,0x01,0x0f,0x0b,0x88,0x07,0x0f,0x05,0x83,0x09,0x7f,0x0f,0x07,0x01,0x7f,0x4f,0x05,0x83,0x12,0x01,0x80,0x07,0x0f,0x06,0x11,0x03,0x02,0x01,0x7f,0x4f,0x05,0x87,0x07,0x0f,0x06,0x83,0x01,0x0f,0x0b,0x88,0x07,0x0f,0x05,0x87,0x07,0x0f,0x06,0x83,0x01,0x0f,0x0b,0x88,0x07,0x0f,0x05,0x87,0x07,0x0f,0x06,0x83,0x01,0x0f,0x0b,0x88,0x07,0x0f,0x05,0x87,0x07,0x0f,0x06,0x83,0x01,0x0f,0x0b,0x88,0x07,0x0f,0x05,0x87,0x07,0x0f,0x06,0x83,0x01,0x0f,0x0b,0x88,0x07,0x0f,0x05,0x87,0x07,0x0f,0x06,0x83,0x01,0x0f,0x0b,0x88,0x07,0x0f,0x05,0x87,0x07,0x0f,0x06,0x83,0x02,0x7f,0x4f,0x05,0x87,0x07,0x0f,0x06,0x80,0x01,0x07,0x03,0x02,0x7f,0x4f,0x06,0x87,0x07,0x0f,0x09,0x0a,0x0e,0x0f,0x04,0x94,0x02,0x06,0x0c,0x2f,0x0e,0x0a,0x03,0x92,0x09,0x0e,0x2f,0x0c,0x08,0x03,0x95,0x05,0x0f,0x0d,0x08,0x02,0x98,0x01,0x04,0x85,0x02,0x7f,0x7f,0x1f,0x0e,0x89,0x02,0x7f,0x7f,0x1f,0x0e,0x80};
+static const glyph g_tan_g[8] = {
+    {0, 0, 2, 13, 11, 13 * 16},
+    {0, 0, 2, 16, 14, 16 * 16},
+    {0, 0, 3, 20, 17, 20 * 16},
+    {0, 0, 3, 20, 17, 20 * 16},
+    {0, 0, 4, 27, 23, 27 * 16},
+    {0, 0, 4, 24, 20, 24 * 16},
+    {0, 0, 4, 27, 23, 27 * 16},
+    {0, 0, 5, 30, 25, 30 * 16},
+};
+static const u8 *const g_tan_b[8] = { g_tan_f0, g_tan_f1, g_tan_f2, g_tan_f3, g_tan_f4, g_tan_f5, g_tan_f4, g_tan_f7 };
+static const glyph *gx9_extra_glyph(const font *f, unsigned cp, const u8 **blob)
+{
+    if (cp != 0x5766u) return 0; /* RESIDENT_CP:0x5766 */
+    static const font *const F[8] = { &F_XS, &F_SM, &F_MD, &F_MDB, &F_LG, &F_ROW, &F_XL, &F_S9L };
+    for (int i = 0; i < 8; i++) if (f->g == F[i]->g) { *blob = g_tan_b[i]; return &g_tan_g[i]; }
+    return 0;
+}
+"""
+zh2en = {
+    "关闭": "Off",
+    "轻度": "Light",
+    "电影": "Cinema",
+    "无降噪": "No NR",
+    "精细 95%": "Fine 95%",
+    "极高 98%": "Super 98%",
+    "标准": "Standard",
+    "强": "Strong",
+    "琥珀": "Amber",
+    "青蓝": "Teal",
+    "胶片绿": "Film Green",
+    "暖红": "Warm Red",
+    "冷蓝": "Cool Blue",
+    "洋红": "Magenta",
+    "富士负片": "Fuji Neg",
+    "人像暖调": "Warm Portrait",
+    "电影青橙": "Cinema Teal",
+    "富士清透": "Fuji Clean",
+    "暗调正片": "Dark Slide",
+    "徕卡黑白": "Leica Mono",
+    "自定义 1": "Custom 1",
+    "自定义 2": "Custom 2",
+    "按住 DISP.": "Hold DISP.",
+    "按住 Fn1": "Hold Fn1",
+    "对角线": "Diagonal",
+    "两对角线": "Cross Diag.",
+    "比例曲线 左上": "Golden TL",
+    "比例曲线 右上": "Golden TR",
+    "比例曲线 右下": "Golden BR",
+    "比例曲线 左下": "Golden BL",
+    "白色": "White",
+    "黄色": "Yellow",
+    "红色": "Red",
+    "自动恢复上次": "Auto restore",
+    "固定开机默认": "Fixed default",
+    "高光色调": "Highlight tint",
+    "3D LUT 高光与阴影分离色调": "3D LUT highlight and shadow split toning",
+    "阴影色调": "Shadow tint",
+    "色调强度": "Tint strength",
+    "分离色调": "Split toning",
+    "选择配方": "Select recipe",
+    "一键打包加载胶片、颗粒、色调、分离色调与白平衡偏移": "Load film, grain, tone, split toning and WB shift in one tap",
+    "保存至自定义 1": "Save to Custom 1",
+    "将当前色彩、颗粒、色调与白平衡保存为自定义配方": "Save current look, grain, tone and WB as a custom recipe",
+    "保存至自定义 2": "Save to Custom 2",
+    "胶片配方": "Film recipes",
+    "Cinelike D 平坦曲线": "Cinelike D flat curve",
+    "未选胶片、LUT 与色调调节时，应用高动态范围平坦曲线": "Apply flat wide dynamic-range curve when no look, LUT or tone curve is active",
+    "高感颗粒减弱": "ISO grain atten.",
+    "高 ISO 时自动降低颗粒强度，防止暗部噪点叠加": "Automatically reduce grain at high ISO to prevent muddy shadows",
+    "有机画质": "Organic IQ",
+    "降低数码降噪与白边，保留自然胶片画质": "Reduce digital sharpening halos and NR for a natural filmic look",
+    "JPEG 画质": "JPEG quality",
+    "提高静态照片 JPEG 编码质量，保留更多细节与颗粒": "Raise still JPEG encoding quality to preserve fine detail and grain",
+    "原图对比": "Before / After",
+    "拍摄时按住指定按键暂时关闭色彩与 LUT，松开立即恢复": "Hold assigned button while shooting to bypass colour & LUT; release to restore",
+    "真 24.00p": "True 24.00p",
+    "片门全开 (Open Gate)": "Open Gate (4:3)",
+    "MP4 4K 30p 下开启 3328x2496 4:3 30p 片门全开录像（不与 4K 连拍同用）": "3328x2496 4:3 30p Open Gate in MP4 4K 30p (not with 4K Photo)",
+    "相机录制质量设为 4K 24p 时，将 23.98p 切换为真 24.00p（不与片门全开同用）": "Switch 4K 24p from 23.98p to true 24.00p (not with Open Gate)",
+    "V-Log 监看还原": "V-Log View Assist",
+    "使用 V-Log L 时屏幕显示 709 还原预览，录制仍保持灰片": "Preview V-709 on screen while recording pure V-Log L",
+    "构图辅助线": "Composition guides",
+    "在取景画面叠加对角线或四向比例引导曲线": "Overlay diagonals or 4-way Golden Ratio curves on Live View",
+    "静音快门闪框": "Shutter edge flash",
+    "按下快门拍照时屏幕边缘轻闪，确认静音快门已触发": "Brief screen-edge flash on capture to confirm silent shutter release",
+    "高光保护": "Highlight protect",
+    "实时监测高光过曝并自动微降曝光补偿，保护高光细节": "Monitor highlight clipping and dynamically bias AE to protect highlights",
+    "切换 NOVA 菜单界面语言（简体中文 / English）": "Switch NOVA menu language (Chinese / English)",
+    "防误触锁屏": "Screen & key lock",
+    "关闭菜单后锁定触屏与方向键（仅保留快门），长按菜单键解锁": "Lock touch & buttons after closing menu (shutter kept); hold MENU to unlock",
+    "开机默认状态": "Boot default mode",
+    "每次启动 NOVA 时自动恢复你保存的常用拍摄与色彩状态": "Restore your saved shooting and colour snapshot at every NOVA start",
+    "保存当前为开机默认": "Save boot default",
+    "恢复开机默认": "Restore boot default",
+    "Open Gate 4:3 30p 已开启（MP4 4K 30p 生效）": "Open Gate 4:3 30p on (active in MP4 4K 30p)",
+    "Open Gate 已关闭": "Open Gate off",
+    "4K 真 24.00p 已开启": "4K true 24.00p on",
+    "4K 真 24.00p 已关闭": "4K true 24.00p off",
+    "4K 码率已更新": "4K bitrate updated",
+    "已锁屏：长按菜单键解锁": "Locked: hold MENU to unlock",
+    "原图对比中": "Comparing original",
+    "胶片配方已关闭": "Film recipe off",
+    "已加载胶片配方": "Film recipe loaded",
+    "自定义配方为空，请先保存": "Custom slot empty: save first",
+    "已保存自定义配方 1": "Saved Custom recipe 1",
+    "已保存自定义配方 2": "Saved Custom recipe 2",
+    "已保存为开机默认状态": "Saved as boot default",
+    "尚未保存开机默认状态": "No boot default saved yet",
+    "已恢复开机默认状态": "Boot default restored",
+    "防误触锁屏已解除": "Screen lock released",
+    "电池电量": "Battery",
+    "电池电量显示": "Battery readout",
+    "电量 %": "Percent (%)",
+    "电量 % + 电压": "% + Voltage",
+    "在取景画面右上角显示精确电池电量与实时电压": "Show exact battery percentage and live voltage at top-right of Live View",
+    "实时读取机身电池 ADC 电压并按 2S 电池曲线换算剩余电量": "Live battery ADC voltage calibrated with a 2S Li-ion discharge curve",
+    "黑白滤镜": "B&W colour filter",
+    "黄滤镜": "Yellow",
+    "橙滤镜": "Orange",
+    "红滤镜": "Red",
+    "绿滤镜": "Green",
+    "用 3D LUT 模拟黑白胶片彩色滤镜（黄 / 橙 / 红 / 绿）": "Hardware 3D LUT B&W optical colour filters (Yellow / Orange / Red / Green)",
+    "锁定色温": "Lock AWB",
+    "锁定当前自动白平衡色温，防止连拍偏色": "Latch current AWB colour temperature to stop colour drift across bursts",
+    "已锁定当前白平衡色温": "AWB colour temp locked",
+    "已解除白平衡色温锁定": "AWB colour temp unlocked",
+}
+def _fnv(b):
+    h = 0x811c9dc5
+    for c in b:
+        h = ((h ^ c) * 0x01000193) & 0xffffffff
+    return h
+rows = sorted((_fnv(k.encode("utf-8")), v) for k, v in zh2en.items())
+assert len({r[0] for r in rows}) == len(rows), "FNV-1a hash collision in gx9_zh2en!"
+tbl_lines = ",\n".join(f'    {{0x{h:08x}u, "{v}"}}' for h, v in rows)
+extra_glyph += f"""
+static const struct {{ u32 h; const char *en; }} g_gx9_en[] = {{
+{tbl_lines}
+}};
+static const char *gx9_tr_en(const char *s)
+{{
+    if (!s || !*s) return 0;
+    u32 h = 0x811c9dc5u;
+    for (const u8 *p = (const u8 *)s; *p; p++) h = (h ^ *p) * 0x01000193u;
+    int lo = 0, hi = (int)(sizeof(g_gx9_en) / sizeof(g_gx9_en[0]));
+    while (lo < hi) {{
+        int m = (lo + hi) >> 1;
+        if (g_gx9_en[m].h == h) return g_gx9_en[m].en;
+        if (g_gx9_en[m].h < h) lo = m + 1; else hi = m;
+    }}
+    return 0;
+}}
+"""
+s = s.replace("static int want_last = -1;", extra_glyph + "\nstatic int want_last = -1;", 1)
+assert "if (w == CN_LANG) { if (!cn_active()) { real_forget(); cn_load(); } }\n    else { if (cn_active()) cn_unload(); real_i18n_init(); }" in s
+s = s.replace(
+    "if (w == CN_LANG) { if (!cn_active()) { real_forget(); cn_load(); } }\n    else { if (cn_active()) cn_unload(); real_i18n_init(); }",
+    "if (!cn_active()) { real_forget(); cn_load(); }\n    if (w != CN_LANG) { int save = cfg.lang; cfg.lang = 1; real_i18n_init(); cfg.lang = save; }",
+    1,
+)
+s = s.replace(
+    "const char *tr(const char *en) { return cn_active() ? cn_tr(en) : real_tr(en); }",
+    "const char *tr(const char *en) { if (cn_wanted() == CN_LANG && cn_active()) return cn_tr(en); const char *g = gx9_tr_en(en); return g ? g : real_tr(en); }",
+    1,
+)
+s = s.replace(
+    "    if (cn_active()) { const glyph *g = cn_glyph(f, cp, blob); if (g) return g; }",
+    "    const glyph *eg = gx9_extra_glyph(f, cp, blob); if (eg) return eg;\n    if (cn_active()) { const glyph *g = cn_glyph(f, cp, blob); if (g) return g; }",
+    1,
+)
+s = s.replace(
+    "void i18n_init(void)\n{\n    if (cn_wanted() == CN_LANG) real_forget(); else real_i18n_init();\n    cn_init();\n}",
+    "void i18n_init(void)\n{\n    real_forget();\n    cn_init();\n}",
+    1,
+)
+s = s.replace(
+    "int i18n_lang(void) { return cn_active() ? CN_LANG : real_i18n_lang(); }",
+    "int i18n_lang(void) { return (cn_wanted() == CN_LANG && cn_active()) ? CN_LANG : 1; }",
+    1,
+)
+s = s.replace(
+    "u32 i18n_generation(void) { return cn_active() ? (cn_generation() | 0x40000000u) : real_i18n_generation(); }",
+    "u32 i18n_generation(void) { return ((u32)(cn_wanted() == CN_LANG) << 29) | (cn_active() ? (cn_generation() | 0x40000000u) : real_i18n_generation()); }",
+    1,
+)
+open(sys.argv[2], "w").write(s)
+PYEOF
+    clang "${NFLAGS[@]}" -c "$OBJ/cn_hooks_gx9.c" -o "$obj" &
+  else
+    clang "${NFLAGS[@]}" -c "$src" -o "$obj" &
+  fi
+  OBJS+=("$obj")
+done
+wait
+
+python3 "$HERE/nova/link_flat.py" 0x00800000 "$OUT/GX9LDR.BIN" "${OBJS[@]}"
+
+# Safety gate: fail build if any GX80 V1.2 hardcoded function pointer leaks into GX9LDR.BIN
+python3 -c '
+import struct, sys
+data = open(sys.argv[1], "rb").read()
+banned = [
+    (0x00341303, "GX80 mode_entry"), (0x0033c83b, "GX80 mode_rc"), (0x0033dca9, "GX80 mode_r12"),
+    (0x002bd115, "GX80 UI redraw"),  (0x0036c135, "GX80 QL_SET"),  (0x002baf3b, "GX80 fs_get_volume"),
+    (0x002baaeb, "GX80 fs_find"),    (0x002bac65, "GX80 fs_find_close"), (0x002da915, "GX80 fs_is_dir"),
+    (0x00243c2f, "GX80 led_fn"),     (0x002b19bd, "GX80 drive_4kphoto"),
+]
+bad = [f"{n} (0x{a:08x})" for a, n in banned if data.count(struct.pack("<I", a)) or data.count(struct.pack("<I", a & ~1))]
+if bad:
+    sys.exit("FATAL: GX80 hardcoded function pointer leaked into GX9LDR.BIN: " + ", ".join(bad))
+print("  [Safety Gate] Verified 0 GX80 hardcoded function pointers in GX9LDR.BIN")
+' "$OUT/GX9LDR.BIN"
+
+# Glyph Safety Gate: fail build if any injected CJK char is missing from NOVAZH.BIN (+ resident glyphs)
+python3 - <<'PYEOF' "$OUT/NOVAZH.BIN" "$OBJ/cn_hooks_gx9.c" "$OBJ/pages_gx9.c" "$OBJ/feat_gx9.c" "$HERE/nova/gx9_plat.c"
+import codecs, re, struct, sys
+
+zh = open(sys.argv[1], "rb").read()
+ncp, cp_off = struct.unpack_from("<H", zh, 8)[0], struct.unpack_from("<I", zh, 24)[0]
+cps = set(chr(c) for c in struct.unpack_from(f"<{ncp}H", zh, cp_off))
+hooks_txt = open(sys.argv[2], encoding="utf-8", errors="ignore").read()
+for m in re.finditer(r"RESIDENT_CP:0x([0-9a-fA-F]+)", hooks_txt):
+    cps.add(chr(int(m.group(1), 16)))
+
+missing = {}
+for path in sys.argv[3:]:
+    txt = open(path, encoding="utf-8", errors="ignore").read()
+    for m in re.finditer(r'"((?:\\.|[^"\\])*)"', txt):
+        raw = m.group(1)
+        if "\\x" in raw:
+            try:
+                raw = codecs.escape_decode(raw.encode("latin1"))[0].decode("utf-8", errors="ignore")
+            except Exception:
+                continue
+        for ch in raw:
+            if ord(ch) >= 0x2E80 and ch not in cps:
+                missing.setdefault(ch, path)
+
+if missing:
+    detail = ", ".join(f"{ch} (in {p})" for ch, p in sorted(missing.items()))
+    sys.exit("FATAL: Missing CJK glyph(s) in NOVAZH.BIN: " + detail)
+print("  [Glyph Safety Gate] Verified 100% CJK glyph coverage in NOVAZH.BIN")
+PYEOF
+
+echo "==> [4/5] Patching copy of GX9 V1.5 program.bin + NAND flash..."
+python3 "$HERE/nova/patch_gx9_loader.py" \
+  "$OUT/loader_stub.bin" \
+  "$HERE/_build/gx9_full/program.bin" \
+  "$HERE/_build/gx9_flash_full.bin" \
+  "$OUT/program_nova.bin" \
+  "$OUT/gx9_flash_nova.bin"
+
+echo "==> [5/5] Creating NOVA SD card image with A:\\GX9LDR.BIN + A:\\NOVAZH.BIN + A:\\NOVALUTS.BIN..."
+python3 "$HERE/nova/mk_nova_sdcard.py" \
+  "$HERE/_build/gx9_sdcard.img" \
+  "$OUT/gx9_sdcard_nova.img" \
+  "$OUT/GX9LDR.BIN" \
+  "$OUT/NOVAZH.BIN" \
+  "$OUT/NOVALUTS.BIN" \
+  "$@"
+
+echo "==> Done! Ready to run REAL NOVA-CN on GX9 QEMU:"
+echo "    $HERE/nova/run_nova.sh -display cocoa"

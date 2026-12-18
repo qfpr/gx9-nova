@@ -1,0 +1,60 @@
+# gx9-nova (DC-GX9 V1.5) Feature Roadmap
+
+**English** | [简体中文](zh/ROADMAP.md)
+
+This roadmap tracks GX9-specific feature development from both **enthusiast** (straight-out-of-camera look & ease of use) and **pro** (exposure control, reliability, efficiency) perspectives.
+
+Legend: `✅ Implemented` | `🟡 In Progress` | `⬜ Planned` | `⏸️ Deferred (High Risk / Low ROI)`
+
+---
+
+## Baseline GX9 Core Imaging & Video Capabilities (Complete)
+
+- ✅ **Open Gate 4:3 30p** (`3328×2496` 29.97p/25p 100 Mbps MP4 + AAC via 9-site native Mode-4 pipeline)
+- ✅ **SD Card Real-Time `.cube` 3D LUTs** (`A:\LUTS\*.CUB` / `A:\LUTnn.GX3` → Venus 9×9×9 hardware LUT)
+- ✅ **V-Log L + V-Log View Assist** (V-709 preview on Live View while recording pure V-Log L)
+- ✅ **Organic IQ** (proportional 8-band sharpening & NR suppression: `50% / 20% / 0%`)
+- ✅ **Hardware Split Toning** (6-colour independent Highlight/Shadow tinting baked into hardware 3D LUT)
+- ✅ **Super-Fine JPEG Quality Unlock** (`95%` / `98%` near-lossless hardware Q-table scaling)
+- ✅ **Hardware Film Grain** (Venus Rough Monochrome stage for Live View + 20 MP JPEG stills)
+- ✅ **Core Video, Exposure & UI**: Remove 29:59 limit, 4K bitrate unlock (`125/150/200M`), True `4K 24.00p`, `0.01 Hz` Synchro Scan, `Cinelike D Flat Curve`, always-live Tone Tuner, M-mode EC, Auto-ISO limits & min shutter, Red Night Mode, native touch interception, bilingual CN/EN UI, Android USB-OTG Loader App, and GX9 QEMU Virtual Camera Emulator
+
+---
+
+## Tier 1: Low-Risk Native Extensions (Complete)
+
+| # | Feature | Status | Notes |
+|---|---|---|---|
+| 1 | **One-Tap Film Recipes (6 Presets + 2 Custom)** | ✅ Done | `Looks → 胶片配方`; persists to `A:\GX9RCP.BIN` |
+| 2 | **Advanced Composition Guides (`3:4`, Diagonals, 4-Way Golden Ratio)** | ✅ Done | `Overlays → Frame guide / 构图辅助线` |
+| 3 | **ISO-Adaptive Grain Attenuation** | ✅ Done | `Looks → 高感颗粒减弱`; reads live ISO (`0x06138210`) |
+| 4 | **Silent Shutter Edge Flash** | ✅ Done | `Overlays → 静音快门闪框`; ~80 ms 3px AVIO perimeter flash |
+| 5 | **Before/After Original Comparison** | ✅ Done | `Looks → 原图对比`; hold `DISP.`/`Fn1` (`>=0.28s`), short press preserved |
+| 6 | **Minimalist HUD Parameter Bar** | ⚪ Removed | Removed after real-HW feedback to keep stock `DISP.` clean & save 58 KB RAM |
+| 7 | **Tripod / Timelapse Screen & Key Lock** | ✅ Done | `Interface → 防误触锁屏`; long-press menu key to unlock |
+| 8 | **Custom Boot Default Snapshot** | ✅ Done | `Tools → 开机默认状态`; persists to `A:\GX9BOOT.BIN` |
+
+---
+
+## Tier 2: Medium Complexity (Targeted Firmware Hooks)
+
+| # | Feature | Status | Notes |
+|---|---|---|---|
+| 1 | **Exact Battery Percentage + Live Voltage** | ✅ Done | 10-bit ADC (`0x7F030014`, calibrated 10.8V 1:3.6 divider) + 4-sample EMA + 8-point 2S Li-ion curve: shown in NOVA top bar, `Overlays → Battery readout`, and `About → Battery` |
+| 2 | **Retro Film Date Imprint (Glowing Orange-Red)** | ⚪ Removed | Removed to keep stock still-capture ISP→JPEG pipeline completely untouched |
+| 3 | **Manual Vintage Lens IBIS Focal Length Quick Presets** | ⬜ Planned | Locate GX9 5-axis IBIS manual focal-length RAM/EEPROM variable |
+| 4 | **Cable-Free Bulb Countdown Timer (10s–5m) & Intervalometer** | ⬜ Planned | Wire `p_key_inject()` shutter hold + large HUD countdown |
+| 5 | **One-Tap Live AWB Lock** | ✅ Done | `Looks → Lock AWB`; latches live 4-ch WB gains `[B, Gb, Gr, R]` inside `gx9_ip_push_hook` prior to `feat_ip_edit` (stacks cleanly with film WB shift) |
+| 6 | **Highlight-Weighted Metering (ETTR)** | ✅ Done | Reads Venus 128-bin HW histogram (`0x7C056800`) → `gx9_ae_pack_hook` (`0x04225C1E`) |
+| 7 | **B&W Optical Colour Filters (Yellow / Orange / Red / Green)** | ✅ Done | `Looks → B&W colour filter`; hardware-accelerated inside Venus 9×9×9 3D LUT via YCbCr→RGB filter weights + film S-curve (Live View, JPEG & video) |
+
+---
+
+## Tier 3: Deferred (High Complexity / Low ROI on GX9)
+
+| # | Feature | Status | Reason |
+|---|---|---|---|
+| 1 | **GR-Style Snap Focus** | ⏸️ Deferred | Requires full M43 focus-motor step calibration across inconsistent third-party lenses |
+| 2 | **Live False Color / RGB Histogram** | ⏸️ Deferred | Per-pixel CPU scan of Live View YUV frames risks Live View frame drops |
+| 3 | **Anamorphic De-Squeeze** | ⏸️ Deferred | Requires taking over AVIO hardware scaler registers (conflicts with MF zoom & Playback) |
+| 4 | **Extended ±3 EV AEB / Focus Bracketing** | ⏸️ Deferred | Requires deep burst/shutter state machine hijacking with many edge cases |

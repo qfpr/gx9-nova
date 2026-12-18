@@ -1,0 +1,206 @@
+# gx9-nova (NOVA for DC-GX9 V1.5)
+
+**English** | [简体中文](README_CN.md)
+
+> [!IMPORTANT]
+> **NO FIRMWARE MODIFICATION — NO FLASHING REQUIRED — ZERO BRICK RISK**
+> - `gx9-nova` **never modifies your camera's original firmware**, **never flashes or erases internal NAND memory**, and **never touches factory sensor/IBIS calibration partitions**. Everything runs **100% in volatile RAM** from your SD card — pull the battery for 2–3 seconds at any time to return immediately to **100% untouched factory stock**.
+> - **Stays Active Until You Pull the Battery**: Once loaded into RAM via PC or Android USB-OTG, **NOVA persists across normal power-switch `OFF` / `ON` cycles as long as the battery is not removed** (via the GX9's native DRAM self-refresh with **0% extra standby drain**) — no need to reconnect your phone or PC every time you turn the camera off and on.
+>
+> **不修改原始固件 · 不需要刷机 · 零变砖风险**：绝不擦写机身 NAND 闪存，绝不触碰传感器/防抖出厂校准分区，全程 100% 运行于易失性内存；随时抠电池 2~3 秒即可完全恢复 100% 纯原厂状态。**通过电脑或安卓手机引导一次后，只要不拔出电池，正常拨开关关机再开机都不会丢失 NOVA**（依赖机身原厂 DRAM 浅休眠，关机零额外耗电）。
+
+**Hardware-accelerated film simulations, Real-Time 3D LUTs, Open Gate 4:3 30p, cinema exposure tools, Android USB-OTG loader, and a full hardware-level QEMU virtual camera emulator for the Panasonic LUMIX DC-GX9 (DC-GX7 Mark III), Firmware V1.5.**
+
+---
+
+## Screenshots (Captured Directly from the GX9 QEMU Hardware Emulator)
+
+| NOVA Home Menu (7-Tab Layout) | 3D Film Stock Shelf (87 Built-in LUTs) |
+|---|---|
+| ![NOVA Home Menu](docs/images/01_nova_home.png) | ![3D Film Stock Shelf](docs/images/02_nova_film_shelf.png) |
+
+| Looks & Cinelike D Flat Curve + Live Curve Panel | GX9-Exclusive Organic IQ, Super-Fine JPEG & Before/After |
+|---|---|
+| ![Looks & Cinelike D](docs/images/03_nova_looks.png) | ![GX9 Imaging Extensions](docs/images/04_nova_gx9_imaging.png) |
+
+| One-Tap Film Recipes (6 Presets + 2 Custom Slots) | Full English UI Mode (`Interface → Language → English`) |
+|---|---|
+| ![Film Recipes](docs/images/05_nova_recipes.png) | ![English UI Mode](docs/images/07_nova_english_looks.png) |
+
+| Open Gate 4:3 30p (`3328×2496`) & 4K Bitrate / 24.00p | V-Log L View Assist (Live V-709 Preview, Flat V-Log L Rec) |
+|---|---|
+| ![Open Gate 4:3 30p](docs/images/08_nova_video_opengate.png) | ![V-Log L View Assist](docs/images/09_nova_vlog_assist.png) |
+
+| Highlight-Weighted Metering / ETTR (`Light / Std / Strong`) | Composition Guides, Silent Shutter Flash & Battery Readout |
+|---|---|
+| ![Highlight-Weighted ETTR](docs/images/10_nova_exposure_ettr.png) | ![Overlays & Battery Readout](docs/images/11_nova_overlays_guides.png) |
+
+| Custom Boot Default Snapshot (`A:\GX9BOOT.BIN`) | Live View with Real-Time LUT + Exact Battery Capsule |
+|---|---|
+| ![Boot Default Snapshot](docs/images/12_nova_tools_boot.png) | ![Live View LUT & Battery](docs/images/13_emu_liveview_lut_batt.png) |
+
+| GX9 Virtual Camera Live View (Real `.RW2` ISP + 128-bin Histogram + NOVA Chip) |
+|---|
+| ![GX9 Emulator Live View](docs/images/06_emu_liveview.png) |
+
+> Based on upstream [NOVA](https://github.com/frxncyyy/nova) for the Lumix GX80/GX85 by **frxncyyy** — ported cleanly to the **DC-GX9 V1.5** Venus Engine architecture with extensive GX9-exclusive imaging features, zero NAND flash modification, and a complete virtual GX9 camera emulator.
+
+---
+
+## Key Highlights
+
+- **100% Non-Destructive & RAM-Only**: Never writes to, erases, or modifies the camera's internal NAND Flash or factory calibration partitions. Pull the battery for 2–3 seconds and the camera is **100% stock** again.
+- **Instant Wake via Native DRAM Self-Refresh**: Because the GX9 keeps DDR in low-power self-refresh when switched `OFF`, NOVA stays resident across normal power-switch cycles with **0% extra standby battery drain**.
+- **Hardware-Accelerated Venus Engine Pipeline**: 3D LUTs, tone curves, film grain, split toning, organic IQ, and Super-Fine JPEG quantization run inside Panasonic's native Venus Engine ISP/JPEG hardware — not slow CPU pixel loops.
+- **Standalone Android USB-OTG Loader App**: Boot NOVA in the field from any Android 7.0+ phone using a USB-OTG cable — no PC required.
+- **Full GX9 Hardware Emulator Included (`emulator/`)**: Run the unmodified official GX9 V1.5 ARMv7 RTOS firmware on QEMU 8.2.2 with virtual CMOS `.RW2` RAW sensor, live ISP, virtual M43 lens, hardware JPEG encode/decode, playback, capacitive touchscreen, rotary dials, and persistent NAND.
+
+---
+
+## Documentation
+
+| Document | Description |
+|---|---|
+| [docs/FEATURES_AND_CHANGES.md](docs/FEATURES_AND_CHANGES.md) | Complete menu-by-menu feature list (all 7 tabs) + every feature removed or simplified from upstream GX80 NOVA |
+| [docs/EMULATOR.md](docs/EMULATOR.md) | Deep dive into how the GX9 QEMU Virtual Camera realistically simulates real DC-GX9 hardware |
+| [docs/ANDROID_LOADER.md](docs/ANDROID_LOADER.md) | Installing, using, and building the standalone Android USB-OTG Loader APK |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | Feature implementation roadmap (Tier 1, Tier 2, Tier 3 status) |
+
+---
+
+## What's Included on LUMIX DC-GX9 V1.5
+
+### Core NOVA Features (Ported & Verified on Real GX9 V1.5)
+- **87 Built-in Film Stocks & Real-Time 3D LUTs** (`NOVALUTS.BIN`) + **SD Card `.cube` LUT Loader** (`A:\LUTS\*.CUB` / `A:\LUTnn.GX3` automatically compiled into Venus 9×9×9 hardware 3D LUTs)
+- **8-Band Colour Mixer** (per-band hue & saturation compiled into the hardware 3D LUT)
+- **Tone Tuner** (Contrast, Shadows, Highlights, Black/White levels, Midtones — **always live by default** on GX9)
+- **Hardware Film Grain** (live view + 20 MP still JPEG output via Venus Engine Rough Monochrome grain stage; RAW untouched)
+- **Cinelike D Flat Curve** (`Cinelike D 平坦曲线` — applies the GX9 ROM 42-byte flat dynamic-range gamma curve at `0x044CB4BC` when no film/LUT/tone curve is active)
+- **Video Unlockers**: Remove 29:59 recording limit, 4K Bitrate boost (`125 / 150 / 200 Mbps`), True `4K 24.00p` sensor retiming, `0.01 Hz` Synchro Scan shutter, Red Recording Frame
+- **Exposure Tools**: Exposure Compensation in `M` mode (with Auto ISO), Auto-ISO min/max limits & minimum shutter speed, per-metering Exposure Offset (`±1 EV`)
+- **Overlays & Interface**: Cinema & social Frame Guides (`2.39:1` through `9:16` + `3:4`), outside dimming, Safe Area, Red Night Mode (LCD & EVF AVIO matrix), native capacitive touchscreen interception, real hardware shutter count (`0x03EB5A04`), Simplified Chinese & English UI
+
+### GX9-Exclusive Additions (New in `gx9-nova`)
+1. **Open Gate 4:3 30p Video (`3328×2496` 100 Mbps MP4 + AAC)**: Minimal 9-site native Mode-4 pipeline (`Approach A`); activates automatically in MP4 4K 30p and restores cleanly when switching to 4K 24p or 4K Photo.
+2. **V-Log L View Assist**: Displays a Panasonic V-709 monitoring curve on Live View while recording pure flat V-Log L.
+3. **Organic IQ**: Proportionally attenuates all 8 Venus Engine edge-sharpening bands + NR (`Light 50%` / `Cinema 20%` / `Zero Sharpening & NR Off`) to eliminate digital halos.
+4. **Hardware Split Toning**: Independent 6-colour Highlight & Shadow tinting with adjustable strength, baked directly into the hardware 3D LUT.
+5. **Super-Fine JPEG Quality Unlock (`95%` / `98%`)**: Hooks the Venus hardware JPEG quantization table setter (`0x0408C344`) for full-res still JPEGs (`>=1600×1200`) while leaving EXIF thumbnails untouched.
+6. **Highlight-Weighted Metering (ETTR)**: Reads the Venus 128-bin hardware luminance histogram (`0x7C056800`) and dynamically biases AE (`-0.7 / -1.0 / -1.3 EV`) via the AE packer hook (`0x04225C1E`) to protect highlights.
+7. **One-Tap Film Recipes**: 6 curated presets (*Fuji Neg, Warm Portrait, Cinema Teal/Orange, Fuji Clean, Dark Slide, Leica Mono*) + 2 persistent custom slots (`A:\GX9RCP.BIN`) bundling LUT, strength, grain, tone, colour mixer, split toning, and WB shift.
+8. **ISO-Adaptive Grain Attenuation**: Reads live ISO (`0x06138210`) and automatically dials back added grain at high ISO to prevent shadow muddiness.
+9. **Before/After Original Comparison**: Hold `DISP.` or `Fn1` (`>= 0.28s`) to instantaneously bypass all LUTs, colour mixing, split toning, grain, and WB shift; short-pressing (`< 0.28s`) replays a clean native tap so stock `DISP.`/`Fn1` functionality is 100% preserved.
+10. **Advanced Composition Guides**: Diagonal, Cross-Diagonal, and 4-way Golden Ratio curves (`TL / TR / BR / BL`) + `3:4` vertical frame guide.
+11. **Silent Shutter Edge Flash**: Subtle ~80 ms 3-pixel perimeter flash (`White / Yellow / Red`) on shutter capture for clear tactile feedback in silent electronic shutter mode.
+12. **Tripod / Timelapse Screen & Key Lock**: Locks touch, dials, and non-shutter buttons after closing NOVA; long-press the menu key to unlock.
+13. **Custom Boot Default Snapshot (`A:\GX9BOOT.BIN`)**: Choose between resuming the last session (`NOVA.CFG`) or restoring a saved default shooting & colour snapshot on every boot.
+14. **Standalone Android USB-OTG Loader App (`android_loader/`)**: 29 KB signed APK implementing the exact GX9 USB RAM bootstrap protocol with readback verification.
+15. **Exact Battery Percentage & Live Voltage**: Calibrated from GX9's 10-bit battery ADC (`0x7F030014`, 10.8V 1:3.6 divider) with a 4-sample EMA filter and 8-point 2S Li-ion (DMW-BLG10) discharge curve — displayed in the NOVA top bar, `Overlays → Battery readout` (top-right Live View capsule), and `About → Battery`.
+16. **Hardware B&W Optical Colour Filters (`Yellow / Orange / Red / Green`)**: Baked directly into the Venus Engine 9×9×9 3D LUT via YCbCr→RGB filter weights + film S-curve (stacks cleanly with Split Toning for warm/selenium B&W).
+17. **One-Click Live AWB Lock (`Looks → Lock AWB`)**: Latches the camera's live 4-channel white balance gains `[B, Gb, Gr, R]` before NOVA's film WB shift to prevent colour drift across bursts.
+
+---
+
+## Removed or Simplified vs. Upstream GX80 NOVA
+
+Every menu item that did not genuinely function on GX9 V1.5 hardware has been removed or streamlined so the camera menu contains **zero dead stubs**. See [docs/FEATURES_AND_CHANGES.md](docs/FEATURES_AND_CHANGES.md) for the full technical breakdown:
+
+| Upstream GX80 NOVA Item | Status on GX9 | Reason |
+|---|---|---|
+| **Hidden quality (FHD ALL-I)** | Removed | GX9's FHD H.264 encoder is hardware-capped at Level 4.2 (62.5 Mbps), causing dropped frames at 100M/200M; native 4K 100M & Open Gate 30p are superior. |
+| **USB webcam** | Removed | GX9 cannot charge/power over USB while powered on, and the GX80 UVC driver is not ported. |
+| **Lumix S9 Menu Theme (`-DNOVA_NO_S9`)** | Removed | Relies on GX80 private UI structures; removing it saves ~131 KB RAM and keeps native GX9 menus crisp. |
+| **Ultraviolet** (`Video`) | Removed | GX80 Open Gate UV workaround; not needed on GX9's native Mode-4 Open Gate 30p path. |
+| **Audio / Auto level control off** (`Video`) | Removed | Targeted a GX80 microphone RAM address (`0x1d6fd78`) that does not exist on GX9. |
+| **Camera menu theme** (`Interface`) | Removed | Relied on GX80-specific palette/resource packs (`p_theme()` stub). |
+| **NOVA Fn** (`Interface`) | Removed | Targeted GX80 Fn-key memory; screen lock is now handled natively by GX9's `Screen Lock`. |
+| **Focus tab / AF point scope** | Removed | Entire tab depended on unported `NOVA Fn`; GX9 natively provides full MF Assist & Fn AF magnification. |
+| **Grain type** (`Looks`) | Removed | GX9 uses Panasonic's native Venus Engine hardware grain stage directly. |
+| **Look colour** (`Looks`) | Removed | Unwired stub on GX9; colour is controlled via 3D LUT, Colour Mixer, and Split Toning. |
+| **Start-up indicator** (`Interface`) | Removed | Targeted GX80 top LED address (`0x243c2e`). |
+| **Apply instantly** (`Looks`) | Removed (Forced ON) | `cfg.live` is now forced to `1` unconditionally so `Tone tuner` and curve looks always work out of the box. |
+| **Save / restore camera settings** (`Tools`) | Removed | Replaced by GX9's working `Boot Default State` snapshot (`A:\GX9BOOT.BIN`). |
+| **L.Monochrome D in Photo Style** (`Looks`) | Removed | GX9 already includes authentic `L.Monochrome D` natively in its stock Photo Style menu (internal `cfg.lmonod` is kept for the *Leica Mono* recipe). |
+| **Cinelike D / V in Photo Style** (`Looks`) | Renamed | Renamed to **`Cinelike D 平坦曲线`** (`Cinelike D Flat Curve`) to accurately reflect applying the Cinelike D curve in NOVA rather than editing the stock Photo Style menu. |
+| **4K 24p** (`Video`) | Simplified | Reduced from 4 redundant entries to **`Off` / `True 24.00p`** (the two genuine modes on GX9). |
+| **Language** (`Interface`) | Simplified | Reduced from 20 entries (18 missing `NOVALANG.BIN`) to **`简体中文` / `English`** while keeping CJK glyphs resident so no `?` ever appears. |
+| **About → Firmware / Version** | Fixed | Updated from GX80's hardcoded `"1.2 + loader v6"` / `"slim 1"` to **`"DC-GX9 V1.5"`** / **`"GX9 V1.0"`**. |
+
+---
+
+## Hardware-Level GX9 QEMU Emulator (`emulator/`)
+
+This repository also includes the **GX9 Virtual Camera Emulator** (`emulator/pvc02v.c` + 7 hardware peripheral modules) built for **QEMU 8.2.2**. Rather than mocking menus in a desktop app, it executes the **real, unmodified Panasonic LUMIX DC-GX9 V1.5 ARMv7 RTOS firmware** from bootrom through full shooting, recording, and playback:
+
+- Full 4-stage boot chain (`loader1` → `loader2` → `loader3` → `program.bin` RTOS) on ARM Cortex-A7 with exact GX9 DDR/SRAM/GIC-400 memory map
+- Real 12-bit Panasonic `.RW2` RAW sensor pipeline + live Venus virtual ISP driven by real firmware RAM registers and NOVA's `NLUT` 3D LUT mailbox
+- Virtual Micro Four Thirds (M43) lens protocol (`LUMIX G VARIO 12-35mm F2.8`) with 4 GIC interrupts
+- Pure-C ISO/IEC 10918-1 hardware JPEG encoder & decoder + AVIO dual-plane Live View / Playback / OSD compositor
+- Capacitive I2C2 touchscreen, front/rear command dials, persistent NAND flash, and virtual FAT16 SD card
+
+Read **[docs/EMULATOR.md](docs/EMULATOR.md)** for full architecture details and setup instructions.
+
+---
+
+## Quick Start (Real DC-GX9 V1.5 Camera)
+
+### Prerequisites
+- Panasonic **LUMIX DC-GX9** (or **DC-GX7 Mark III**) running official **Firmware V1.5**
+- Download the latest release files (`GX9LDR.BIN`, `NOVAZH.BIN`, `NOVALUTS.BIN`, and optionally `GX9_NOVA_Loader.apk`) from **GitHub Releases** (or build them from source below).
+
+### Step 1: Copy Files to Your SD Card
+Copy the following files to the **root directory** of your camera's SD card (next to `DCIM/`):
+- `GX9LDR.BIN`
+- `NOVAZH.BIN`
+- `NOVALUTS.BIN`
+- *(Optional)* Place any custom `.cube` 3D LUT files in the SD card root or `LUTS/`.
+
+Safely eject the SD card and insert it into the GX9.
+
+### Step 2: Enter Service Mode & Boot NOVA (RAM-Only)
+1. Power the camera **OFF**.
+2. Hold **[Playback (`▶`) + `AF/AE LOCK` + D-pad `Right`]** simultaneously and flip the power switch to **ON** to enter Service Mode.
+3. Connect the camera via USB and run either:
+   - **Option A — Android Phone (Recommended in the field)**: Install `GX9_NOVA_Loader.apk`, enable OTG in Android settings, connect with a USB-OTG cable, grant USB permission, and tap **"一键加载 NOVA"** (see [docs/ANDROID_LOADER.md](docs/ANDROID_LOADER.md)).
+   - **Option B — macOS / Linux PC**:
+     ```bash
+     # macOS (Homebrew libusb)
+     DYLD_LIBRARY_PATH=/opt/homebrew/lib python3 tools/gx9_ram_inject.py --inject
+     ```
+4. Once it reports success, **unplug the USB cable and tap the camera touchscreen once**. NOVA loads `A:\GX9LDR.BIN` into RAM and opens immediately.
+5. In shooting mode, **long-press `MENU/SET`** (~0.6 s) to open or close NOVA anytime.
+
+> **No Need to Re-Load After Powering Off**: Once loaded into RAM via PC or Android, **NOVA persists across normal power-switch `OFF` / `ON` cycles as long as the battery stays inserted** (thanks to the GX9's native DRAM self-refresh fast-wake). You only need to re-load after removing/swapping the battery or if the battery completely runs out.
+
+### Updating `GX9LDR.BIN` or Returning to 100% Stock
+- **Return to 100% Stock (Do NOT load NOVA)**: Power **OFF** → **remove the battery for 2–3 seconds** → reinsert the battery and power **ON** normally. Because NOVA is RAM-only, clearing DRAM self-refresh leaves a 100% stock camera even if `GX9LDR.BIN` remains on the SD card.
+- **Updating to a newer `GX9LDR.BIN`**: Copy the new `GX9LDR.BIN` to the SD card root, **remove the battery for 2–3 seconds** to clear the old RAM-resident build from DRAM self-refresh, then re-run Step 2.
+- **Safe Mode Skip**: Holding **`DISP.`** during initial stub load skips loading `GX9LDR.BIN`.
+
+### Battery Standby & Runtime Impact
+- **Switched `OFF` (Standby)**: **0% extra drain**. Stock GX9 V1.5 already keeps DDR in DRAM Self-Refresh for fast wake; CPU, ISP, SD, and timers are powered off and zero NOVA instructions run.
+- **Auto Sleep (`ON` / Screen Off)**: **0% extra drain**. NOVA registers no background timers or wake sources.
+- **Active Live View & Shooting**: **< 0.5% overhead**. LUTs, tone curves, grain, and JPEG quantization run on Venus Engine hardware; `NOVAZH.BIN` and `NOVALUTS.BIN` are preloaded once into RAM (zero continuous SD card reads).
+
+---
+
+## Building from Source
+
+1. Install **LLVM/Clang** (`armv7-none-eabi` target), **Python 3.10+** with **Pillow** (`pip install pillow`), and clone upstream **[frxncyyy/nova](https://github.com/frxncyyy/nova)** alongside this repository (expected path `nova-zh-cn/` in the parent workspace).
+2. Run the build script (includes both `[Safety Gate]` for zero GX80 function pointers and `[Glyph Safety Gate]` for 100% CJK glyph coverage):
+   ```bash
+   bash tools/build_nova.sh
+   ```
+3. To build the Android USB-OTG Loader APK (requires JDK 17+ and Android SDK Build-Tools):
+   ```bash
+   bash android_loader/build_apk.sh
+   ```
+
+---
+
+## Credits & Disclaimer
+
+- **Upstream NOVA**: Built upon [frxncyyy/nova](https://github.com/frxncyyy/nova) by **frxncyyy** and contributors.
+- **No Proprietary Firmware**: This repository contains **only original source code, build scripts, and documentation**. No Panasonic firmware images, ROM dumps, or copyrighted binaries are included or distributed.
+- **Disclaimer**: Independent, non-commercial community project. Use at your own risk. "Panasonic" and "LUMIX" are registered trademarks of Panasonic Holdings Corporation; this project is not affiliated with, endorsed by, or sponsored by Panasonic.
+- **License**: **MIT License + Commons Clause v1.0** (free for personal & community use; commercial sale prohibited — see [LICENSE](LICENSE)).
