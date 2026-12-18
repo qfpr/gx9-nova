@@ -49,11 +49,14 @@
 
 ## Key Highlights
 
-- **100% Non-Destructive & RAM-Only**: Never writes to, erases, or modifies the camera's internal NAND Flash or factory calibration partitions. Pull the battery for 2–3 seconds and the camera is **100% stock** again.
-- **Instant Wake via Native DRAM Self-Refresh**: Because the GX9 keeps DDR in low-power self-refresh when switched `OFF`, NOVA stays resident across normal power-switch cycles with **0% extra standby battery drain**.
-- **Hardware-Accelerated Venus Engine Pipeline**: 3D LUTs, tone curves, film grain, split toning, organic IQ, and Super-Fine JPEG quantization run inside Panasonic's native Venus Engine ISP/JPEG hardware — not slow CPU pixel loops.
-- **Standalone Android USB-OTG Loader App**: Boot NOVA in the field from any Android 7.0+ phone using a USB-OTG cable — no PC required.
-- **Full GX9 Hardware Emulator Included (`emulator/`)**: Run the unmodified official GX9 V1.5 ARMv7 RTOS firmware on QEMU 8.2.2 with virtual CMOS `.RW2` RAW sensor, live ISP, virtual M43 lens, hardware JPEG encode/decode, playback, capacitive touchscreen, rotary dials, and persistent NAND.
+> [!TIP]
+> ![Panasonic Real-Time LUT](https://img.shields.io/badge/NEW-Panasonic_Real--Time_LUT_%28.cube%29-FF6B35?style=flat-square) **Direct Support for Panasonic LUMIX Lab / LUMIX Club & Custom `.cube` Real-Time LUTs**: Drop any standard `17³ / 33³ / 65³` `.cube` file (renamed to 8.3 `.CUB`) into `SD:/LUTS/` and NOVA compiles it in-camera into Venus Engine's native **9×9×9 hardware 3D LUT** — live in EVF/LCD, full-res JPEGs, and 4K / Open Gate video! *(See the [step-by-step SD Card LUT Guide](#using-panasonic-real-time-luts--custom-cube-luts-sd-card) below.)*
+
+- ![Zero Brick Risk](https://img.shields.io/badge/SAFE-100%25_RAM--Only_%2F_Zero_Flashing-2EA043?style=flat-square) **100% Non-Destructive & RAM-Only**: Never writes to, erases, or modifies the camera's internal NAND Flash or factory calibration partitions. Pull the battery for 2–3 seconds and the camera is **100% stock** again.
+- ![Zero Drain](https://img.shields.io/badge/POWER-0%25_Extra_Standby_Drain-0969DA?style=flat-square) **Instant Wake via Native DRAM Self-Refresh**: Because the GX9 keeps DDR in low-power self-refresh when switched `OFF`, NOVA stays resident across normal power-switch cycles with **0% extra standby battery drain**.
+- ![Venus Engine](https://img.shields.io/badge/HARDWARE-Venus_Engine_3D_LUT_%26_ISP-8250DF?style=flat-square) **Hardware-Accelerated Venus Engine Pipeline**: 3D LUTs, tone curves, film grain, split toning, B&W optical filters, organic IQ, and Super-Fine JPEG quantization run inside Panasonic's native Venus Engine ISP/JPEG hardware — not slow CPU pixel loops.
+- ![Android OTG](https://img.shields.io/badge/MOBILE-Android_USB--OTG_Loader_%2829KB%29-BF3989?style=flat-square) **Standalone Android USB-OTG Loader App**: Boot NOVA in the field from any Android 7.0+ phone using a USB-OTG cable — no PC required.
+- ![QEMU Emulator](https://img.shields.io/badge/EMULATOR-Full_GX9_QEMU_Virtual_Camera-D29922?style=flat-square) **Full GX9 Hardware Emulator Included (`emulator/`)**: Run the unmodified official GX9 V1.5 ARMv7 RTOS firmware on QEMU 8.2.2 with virtual CMOS `.RW2` RAW sensor, live ISP, virtual M43 lens, hardware JPEG encode/decode, playback, capacitive touchscreen, rotary dials, and persistent NAND.
 
 ---
 

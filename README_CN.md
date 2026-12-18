@@ -47,12 +47,15 @@
 
 ## 核心亮点
 
-- **100% 纯内存、免刷机、零变砖风险**：不改写机身任何闪存分区；抠电池 2~3 秒即恢复 100% 纯原厂。
-- **不拔电池即持久驻留，关机零额外耗电**：GX9 拨 `OFF` 时原厂本身就走 DRAM 浅休眠保电，NOVA 随内存秒唤醒，关机待机耗电与原厂 100% 一致。
-- **全走 Venus Engine 硬件管线**：3D LUT、色调曲线、胶片颗粒、分离色调、有机画质与超精细 JPEG 量化表全部交给松下原生 ISP/JPEG 硬件电路完成，不靠 CPU 软算拖慢取景。
-- **独立安卓手机 USB-OTG 引导器（29 KB）**：外出无需电脑，任意 Android 7.0+ 手机插 OTG 线 5 秒完成纯内存引导。
-- **100% 中/英双语界面**：`界面 → 语言` 一键切换 `简体中文` / `English`，连同全部 14 项 GX9 独占菜单与提示均已完整双语化。
-- **附带完整硬件级 GX9 QEMU 虚拟相机仿真器（`emulator/`）**：直接在电脑上运行未经修改的官方 GX9 V1.5 RTOS 固件，支持真实 `.RW2` 传感器、虚拟 M43 镜头、拍照写卡、回放、触控与拨盘。
+> [!TIP]
+> ![松下实时 LUT](https://img.shields.io/badge/%E9%87%8D%E7%A3%85-%E6%9D%BE%E4%B8%8B%E5%AE%98%E6%96%B9%E5%AE%9E%E6%97%B6_LUT_%E7%9B%B4%E8%AF%BB_%28.cube%29-FF6B35?style=flat-square) **直读松下俱乐部 / LUMIX Lab 官方实时 LUT 与自定义 `.cube`**：将任意 `17³ / 33³ / 65³` 标准 `.cube` 改名为 8.3 短名 `.CUB` 放入 `SD:/LUTS/`，机内自动编译为 Venus 引擎原生 **9×9×9 硬件 3D LUT**，实时取景、直出 JPEG、4K / 片门全开录像全链路硬件加速！（详见下方 [SD 卡实时 LUT 启用教程](#使用松下官方实时-lut--自定义-cube-lutsd-卡直读教程)）
+
+- ![零变砖风险](https://img.shields.io/badge/%E5%AE%89%E5%85%A8-100%25_%E7%BA%AF%E5%86%85%E5%AD%98_%C2%B7_%E5%85%8D%E5%88%B7%E6%9C%BA-2EA043?style=flat-square) **100% 纯内存、免刷机、零变砖风险**：不改写机身任何闪存分区；抠电池 2~3 秒即恢复 100% 纯原厂。
+- ![零待机耗电](https://img.shields.io/badge/%E7%BB%AD%E8%88%AA-%E4%B8%8D%E6%8B%94%E7%94%B5%E6%B1%A0%E6%8C%81%E4%B9%85%E9%A9%BB%E7%95%99_%C2%B7_0%25_%E5%BE%85%E6%9C%BA%E8%80%97%E7%94%B5-0969DA?style=flat-square) **不拔电池即持久驻留，关机零额外耗电**：GX9 拨 `OFF` 时原厂本身就走 DRAM 浅休眠保电，NOVA 随内存秒唤醒，关机待机耗电与原厂 100% 一致。
+- ![硬件加速](https://img.shields.io/badge/%E7%A1%AC%E4%BB%B6-Venus_Engine_3D_LUT_%E4%B8%8E_ISP-8250DF?style=flat-square) **全走 Venus Engine 硬件管线**：3D LUT、色调曲线、胶片颗粒、分离色调、黑白彩色滤镜、有机画质与超精细 JPEG 量化表全部交给松下原生 ISP/JPEG 硬件电路完成，不靠 CPU 软算拖慢取景。
+- ![安卓 OTG](https://img.shields.io/badge/%E6%89%8B%E6%9C%BA%E5%BC%95%E5%AF%BC-%E5%AE%89%E5%8D%93_USB--OTG_%E4%B8%80%E9%94%AE%E5%8A%A0%E8%BD%BD_%2829KB%29-BF3989?style=flat-square) **独立安卓手机 USB-OTG 引导器（29 KB）**：外出无需电脑，任意 Android 7.0+ 手机插 OTG 线 5 秒完成纯内存引导。
+- ![中英双语](https://img.shields.io/badge/%E5%8F%8C%E8%AF%AD-100%25_%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87_%2F_English-1F883D?style=flat-square) **100% 中/英双语界面**：`界面 → 语言` 一键切换 `简体中文` / `English`，连同全部 17 项 GX9 独占菜单与提示均已完整双语化。
+- ![硬件仿真器](https://img.shields.io/badge/%E4%BB%BF%E7%9C%9F%E5%99%A8-QEMU_GX9_%E7%A1%AC%E4%BB%B6%E7%BA%A7%E8%99%9A%E6%8B%9F%E7%9B%B8%E6%9C%BA-D29922?style=flat-square) **附带完整硬件级 GX9 QEMU 虚拟相机仿真器（`emulator/`）**：直接在电脑上运行未经修改的官方 GX9 V1.5 RTOS 固件，支持真实 `.RW2` 传感器、虚拟 M43 镜头、拍照写卡、回放、触控与拨盘。
 
 ---
 
