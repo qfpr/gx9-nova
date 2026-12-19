@@ -63,15 +63,37 @@ loader1 (NAND Flash @ 0x0)
 
 ---
 
-## 搭建与启动步骤
+## 搭建与启动步骤（macOS / Linux / Windows）
 
 > **提示**：本仓库不包含任何松下官方固件与 QEMU 上游源码，请开发者自备官方 **DC-GX9 V1.5** 固件包（`GX9__V15.bin`）并基于 **QEMU 8.2.2** 编译。
 
-1. 将 `emulator/pvc02v.c` 及全部 `emulator/pvc02v_*.inc` 放入 QEMU 8.2.2 源码的 `hw/arm/` 并注册到 `hw/arm/meson.build`，编译 `qemu-system-arm`。
-2. 使用自备 `GX9__V15.bin`，通过 `emulator/scripts/mk_gx9_flash_full.py` 与 `mk_gx9_sdcard.py` 生成虚拟 NAND 与 SD 卡镜像，运行 `bash tools/build_nova.sh` 注入 NOVA。
-3. 启动仿真器：
+### 一、macOS / Linux 编译与启动
+
+1. 下载并解压 **QEMU 8.2.2** 源码（`https://download.qemu.org/qemu-8.2.2.tar.xz`）到 `_build/qemu-8.2.2`。
+2. 将 `emulator/pvc02v.c` 及全部 `emulator/pvc02v_*.inc` 复制进 `_build/qemu-8.2.2/hw/arm/`，并在 QEMU 构建配置中注册 `CONFIG_PVC02V`：
+   - 在 `_build/qemu-8.2.2/hw/arm/Kconfig` 末尾追加：
+     ```text
+     config PVC02V
+         bool
+         default y
+         depends on TCG && ARM
+         select ARM_GIC
+         select ARM_TIMER
+         select SD
+     ```
+   - 在 `_build/qemu-8.2.2/configs/devices/arm-softmmu/default.mak` 中追加 `CONFIG_PVC02V=y`。
+   - 在 `_build/qemu-8.2.2/hw/arm/meson.build` 中追加 `arm_ss.add(when: 'CONFIG_PVC02V', if_true: files('pvc02v.c'))`。
+   - 编译 `qemu-system-arm`：
+     ```bash
+     cd _build/qemu-8.2.2
+     ./configure --target-list=arm-softmmu --enable-cocoa   # Linux 请改为 --enable-sdl
+     ninja -C build qemu-system-arm
+     cd ../..
+     ```
+3. 使用自备 `GX9__V15.bin` 解包分区至 `_build/gx9_full/`，通过 `emulator/scripts/mk_gx9_flash_full.py` 与 `mk_gx9_sdcard.py` 生成虚拟 NAND 与 SD 卡镜像，再运行 `bash tools/build_nova.sh` 编译并注入 NOVA。
+4. 启动仿真器：
    ```bash
-   # 带 NOVA 的图形界面仿真器（macOS Cocoa）
+   # 带 NOVA 的图形界面仿真器（macOS 用 -display cocoa，Linux / Windows 用 -display sdl）
    bash tools/run_nova.sh -display cocoa
 
    # 纯原厂 DC-GX9 V1.5 仿真器（不带 NOVA）
@@ -80,6 +102,107 @@ loader1 (NAND Flash @ 0x0)
    # 无头模式 + GDB 远程调试端口
    bash tools/run_nova.sh -display none -serial none -monitor none -gdb tcp:127.0.0.1:1234
    ```
+
+---
+
+### 二、Windows 下编译与运行指南（Windows 10 / 11 64 位）
+
+`emulator/pvc02v.c` 与 `emulator/pvc02v_nand_persist.inc` 已在源码层面**原生兼容 Win32（`#ifdef _WIN32`）**：
+- 持久化 NAND 闪存自动切换为 Windows 原生 `CreateFileMappingW` / `MapViewOfFile` / `FlushViewOfFile`；
+- 文件读写自动走 GLib `g_fopen`（UTF-8 编码），即使工程放在含中文名的目录（如 `D:\开发\gx9-nova`）也能正常加载，无乱码问题。
+
+在 Windows 上推荐使用以下两种方式之一编译：
+
+#### 方案 A：使用 MSYS2 MinGW-w64 UCRT64 编译原生 Windows `.exe`（推荐）
+直接生成纯原生 Windows 可执行程序 `qemu-system-arm.exe`（基于 SDL2 原生窗口渲染，无虚拟机损耗，还可以打包成免安装绿色版）。
+
+1. **安装 MSYS2**：
+   前往 https://www.msys2.org/ 下载并安装 MSYS2（默认路径 `C:\msys64`），安装完成后从开始菜单打开 **`MSYS2 UCRT64`** 终端（注意选 **UCRT64** 环境）。
+2. **一键安装编译工具链与依赖库**（同时包含编译 NOVA 所需的 `arm-none-eabi-gcc`）：
+   ```bash
+   pacman -Syu
+   pacman -S --needed base-devel mingw-w64-ucrt-x86_64-toolchain \
+     mingw-w64-ucrt-x86_64-python mingw-w64-ucrt-x86_64-meson \
+     mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-pkgconf \
+     mingw-w64-ucrt-x86_64-glib2 mingw-w64-ucrt-x86_64-pixman \
+     mingw-w64-ucrt-x86_64-SDL2 mingw-w64-ucrt-x86_64-gtk3 \
+     mingw-w64-ucrt-x86_64-arm-none-eabi-toolchain git curl tar xz
+   ```
+   *（若首次运行 `pacman -Syu` 提示关闭终端，重新打开 `MSYS2 UCRT64` 再执行第二条命令即可。）*
+3. **下载 QEMU 8.2.2 并注入 GX9 `pvc02v` 硬件板级源码**：
+   在 `MSYS2 UCRT64` 中切换到 `gx9-nova` 根目录后执行：
+   ```bash
+   mkdir -p _build
+   curl -L https://download.qemu.org/qemu-8.2.2.tar.xz -o _build/qemu-8.2.2.tar.xz
+   tar -xf _build/qemu-8.2.2.tar.xz -C _build
+
+   # 拷贝 GX9 虚拟相机板卡与外设模块
+   cp emulator/pvc02v.c emulator/pvc02v_*.inc _build/qemu-8.2.2/hw/arm/
+
+   # 注册 CONFIG_PVC02V 到 Kconfig / default.mak / meson.build
+   cat << 'EOF' >> _build/qemu-8.2.2/hw/arm/Kconfig
+
+   config PVC02V
+       bool
+       default y
+       depends on TCG && ARM
+       select ARM_GIC
+       select ARM_TIMER
+       select SD
+   EOF
+
+   echo "CONFIG_PVC02V=y" >> _build/qemu-8.2.2/configs/devices/arm-softmmu/default.mak
+   echo "arm_ss.add(when: 'CONFIG_PVC02V', if_true: files('pvc02v.c'))" >> _build/qemu-8.2.2/hw/arm/meson.build
+   ```
+4. **配置并编译 `qemu-system-arm.exe`**：
+   ```bash
+   cd _build/qemu-8.2.2
+   ./configure --target-list=arm-softmmu --enable-sdl --disable-werror
+   ninja -C build qemu-system-arm.exe
+   cd ../..
+   ```
+   编译完成后，原生可执行文件位于 `_build/qemu-8.2.2/build/qemu-system-arm.exe`。
+5. **在 Windows 下运行仿真器**（注意 Windows 下显示后端请用 **`-display sdl`**，不要用 macOS 专属的 `-display cocoa`）：
+   - **方式 1 — 在 MSYS2 UCRT64 终端直接运行**：
+     ```bash
+     QEMU=$PWD/_build/qemu-8.2.2/build/qemu-system-arm.exe bash tools/run_nova.sh -display sdl
+
+     # 指定自己的 .RW2 RAW 原片启动（如 D:\photos\P1000123.RW2 写作 /d/photos/P1000123.RW2）：
+     PVC02V_RAW=/d/photos/P1000123.RW2 QEMU=$PWD/_build/qemu-8.2.2/build/qemu-system-arm.exe bash tools/run_nova.sh -display sdl
+     ```
+   - **方式 2 — 在 Windows 原生 PowerShell 中直接启动 `.exe`**（镜像生成完毕后，无需再进 MSYS2）：
+     ```powershell
+     $env:PATH = "C:\msys64\ucrt64\bin;" + $env:PATH
+     $env:PVC02V_FLASH = "$PWD\_build\gx9_nova\gx9_flash_nova.bin"
+     $env:PVC02V_RAW   = "D:\photos\P1000123.RW2"   # 可选：加载实拍 .RW2 原片
+     .\_build\qemu-8.2.2\build\qemu-system-arm.exe -M pvc02v -smp 4 -cpu cortex-a7 -m 1024 `
+       -drive "if=sd,format=raw,file=_build/gx9_nova/gx9_sdcard_nova.img" `
+       -device "loader,file=_build/gx9_full/loader1_patched.bin,addr=0x0" `
+       -device "loader,file=_build/gx9_full/loader2.bin,addr=0x60000000" `
+       -device "loader,file=_build/gx9_full/dram_sleep.bin,addr=0x60008000" `
+       -device "loader,file=_build/gx9_full/loader3.bin,addr=0x6000a000" `
+       -device "loader,file=_build/gx9_nova/program_nova.bin,addr=0x03e80000" `
+       -display sdl
+     ```
+   - **（进阶技巧）打包免安装 Windows 绿色独立目录**：
+     在 `MSYS2 UCRT64` 中运行下面一行命令，即可将所需的所有运行时 `.dll` 自动拷到 `qemu-system-arm.exe` 同目录，拷到任何未装 MSYS2 的 Windows 电脑都能直接运行：
+     ```bash
+     ldd _build/qemu-8.2.2/build/qemu-system-arm.exe | awk '/\/ucrt64\/bin\// {print $3}' | xargs -I{} cp -n {} _build/qemu-8.2.2/build/
+     ```
+
+#### 方案 B：使用 Windows 11 WSL2（Ubuntu + WSLg 图形直出）
+如果你已在 Windows 11 中启用了 **WSL2**（自带 WSLg Linux 图形窗口支持，无需额外安装 X Server）：
+```bash
+sudo apt update
+sudo apt install -y build-essential git curl xz-utils python3 python3-venv \
+  ninja-build meson pkg-config libglib2.0-dev libpixman-1-dev libsdl2-dev \
+  gcc-arm-none-eabi
+```
+随后按上方 Linux 相同的步骤注入 `pvc02v` 并执行 `./configure --target-list=arm-softmmu --enable-sdl --disable-werror && ninja -C build qemu-system-arm`，最后运行：
+```bash
+bash tools/run_nova.sh -display sdl
+```
+即可直接在 Windows 11 桌面上弹出 GX9 虚拟相机窗口。
 
 ---
 

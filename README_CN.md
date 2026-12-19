@@ -64,7 +64,7 @@
 | 文档 | 内容说明 |
 |---|---|
 | [docs/zh/FEATURES_AND_CHANGES.md](docs/zh/FEATURES_AND_CHANGES.md) | 全部 7 个菜单页逐项功能清单 + 相对原版 GX80 NOVA 的移除/精简/改名对照表 |
-| [docs/zh/EMULATOR.md](docs/zh/EMULATOR.md) | GX9 QEMU 硬件级仿真器原理详解、搭建步骤与完整键盘/鼠标交互键位表 |
+| [docs/zh/EMULATOR.md](docs/zh/EMULATOR.md) | GX9 QEMU 硬件级仿真器原理详解、**macOS / Linux / Windows 编译与启动指南**及完整键盘/鼠标交互键位表 |
 | [docs/zh/ANDROID_LOADER.md](docs/zh/ANDROID_LOADER.md) | 独立安卓 USB-OTG 引导器 App 安装、使用与源码编译指南 |
 | [docs/zh/ROADMAP.md](docs/zh/ROADMAP.md) | GX9 功能开发路线图与三梯队落地进度 |
 

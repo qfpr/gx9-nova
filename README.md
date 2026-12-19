@@ -65,7 +65,7 @@
 | Document | Description |
 |---|---|
 | [docs/FEATURES_AND_CHANGES.md](docs/FEATURES_AND_CHANGES.md) | Complete menu-by-menu feature list (all 7 tabs) + every feature removed or simplified from upstream GX80 NOVA |
-| [docs/EMULATOR.md](docs/EMULATOR.md) | Deep dive into how the GX9 QEMU Virtual Camera realistically simulates real DC-GX9 hardware |
+| [docs/EMULATOR.md](docs/EMULATOR.md) | Deep dive into how the GX9 QEMU Virtual Camera simulates real DC-GX9 hardware + build & run guides for **macOS, Linux, and Windows** |
 | [docs/ANDROID_LOADER.md](docs/ANDROID_LOADER.md) | Installing, using, and building the standalone Android USB-OTG Loader APK |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Feature implementation roadmap (Tier 1, Tier 2, Tier 3 status) |
 
@@ -141,7 +141,7 @@ This repository also includes the **GX9 Virtual Camera Emulator** (`emulator/pvc
 - Pure-C ISO/IEC 10918-1 hardware JPEG encoder & decoder + AVIO dual-plane Live View / Playback / OSD compositor
 - Capacitive I2C2 touchscreen, front/rear command dials, persistent NAND flash, and virtual FAT16 SD card
 
-Read **[docs/EMULATOR.md](docs/EMULATOR.md)** for full architecture details and setup instructions.
+Read **[docs/EMULATOR.md](docs/EMULATOR.md)** for full architecture details and **macOS / Linux / Windows** build & launch instructions.
 
 ---
 

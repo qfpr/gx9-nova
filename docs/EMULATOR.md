@@ -77,24 +77,128 @@ Emulates the dual-channel Venus Hardware JPEG CODEC:
 
 > **Note**: This repository does **not** include any Panasonic firmware binaries or QEMU upstream source trees. You must supply your own official **Panasonic DC-GX9 V1.5** firmware update file (`GX9__V15.bin`) and compile against **QEMU 8.2.2**.
 
-### 1. Integrate `pvc02v` into QEMU 8.2.2
-1. Download QEMU **8.2.2** source code.
-2. Copy `emulator/pvc02v.c` and all `emulator/pvc02v_*.inc` files into `hw/arm/` in the QEMU source tree (and register `pvc02v.c` in `hw/arm/meson.build` under `arm_ss`).
-3. Build `qemu-system-arm`:
+### 1. Integrate `pvc02v` into QEMU 8.2.2 (macOS / Linux)
+1. Download and extract QEMU **8.2.2** source code (`https://download.qemu.org/qemu-8.2.2.tar.xz`) into `_build/qemu-8.2.2`.
+2. Copy `emulator/pvc02v.c` and all `emulator/pvc02v_*.inc` files into `_build/qemu-8.2.2/hw/arm/`.
+3. Register `CONFIG_PVC02V` in QEMU:
+   - Append to `_build/qemu-8.2.2/hw/arm/Kconfig`:
+     ```text
+     config PVC02V
+         bool
+         default y
+         depends on TCG && ARM
+         select ARM_GIC
+         select ARM_TIMER
+         select SD
+     ```
+   - Add `CONFIG_PVC02V=y` to `_build/qemu-8.2.2/configs/devices/arm-softmmu/default.mak`.
+   - Add `arm_ss.add(when: 'CONFIG_PVC02V', if_true: files('pvc02v.c'))` to `_build/qemu-8.2.2/hw/arm/meson.build`.
+4. Build `qemu-system-arm`:
    ```bash
-   ./configure --target-list=arm-softmmu --enable-cocoa   # or --enable-sdl on Linux
+   cd _build/qemu-8.2.2
+   ./configure --target-list=arm-softmmu --enable-cocoa   # use --enable-sdl on Linux
    ninja -C build qemu-system-arm
+   cd ../..
    ```
 
-### 2. Prepare Virtual Flash & SD Card Images
-Using your own official `GX9__V15.bin`:
-1. Unpack the firmware partitions and build the virtual NAND flash image using `emulator/scripts/mk_gx9_flash_full.py`.
-2. Build a base FAT16 virtual SD card image using `emulator/scripts/mk_gx9_sdcard.py`.
-3. Run `bash tools/build_nova.sh` to compile `GX9LDR.BIN` and generate the NOVA-enabled virtual flash and SD card images.
+### 2. Building & Running on Windows (Windows 10 / 11, 64-bit)
 
-### 3. Launch the Virtual DC-GX9
+`emulator/pvc02v.c` and `emulator/pvc02v_nand_persist.inc` include **first-class native Win32 support (`#ifdef _WIN32`)** out of the box — using `CreateFileMappingW` / `MapViewOfFile` / `FlushViewOfFile` for persistent NAND flash and GLib `g_fopen` so Windows UTF-8 / CJK folder paths work without path encoding issues.
+
+You can build and run the emulator on Windows in two ways:
+
+#### Option A: Native Windows `.exe` via MSYS2 MinGW-w64 UCRT64 (Recommended)
+Produces a native Windows `qemu-system-arm.exe` with hardware-accelerated SDL2 windowing and zero VM overhead.
+
+1. **Install MSYS2**: Download and install MSYS2 from https://www.msys2.org/, then open the **MSYS2 UCRT64** terminal (`ucrt64.exe`).
+2. **Install build dependencies & ARM cross-compiler**:
+   ```bash
+   pacman -Syu
+   pacman -S --needed base-devel mingw-w64-ucrt-x86_64-toolchain \
+     mingw-w64-ucrt-x86_64-python mingw-w64-ucrt-x86_64-meson \
+     mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-pkgconf \
+     mingw-w64-ucrt-x86_64-glib2 mingw-w64-ucrt-x86_64-pixman \
+     mingw-w64-ucrt-x86_64-SDL2 mingw-w64-ucrt-x86_64-gtk3 \
+     mingw-w64-ucrt-x86_64-arm-none-eabi-toolchain git curl tar xz
+   ```
+3. **Download QEMU 8.2.2 and inject the `pvc02v` GX9 board**:
+   *(Run from the root of your `gx9-nova` folder inside the MSYS2 UCRT64 shell)*
+   ```bash
+   mkdir -p _build
+   curl -L https://download.qemu.org/qemu-8.2.2.tar.xz -o _build/qemu-8.2.2.tar.xz
+   tar -xf _build/qemu-8.2.2.tar.xz -C _build
+
+   cp emulator/pvc02v.c emulator/pvc02v_*.inc _build/qemu-8.2.2/hw/arm/
+
+   cat << 'EOF' >> _build/qemu-8.2.2/hw/arm/Kconfig
+
+   config PVC02V
+       bool
+       default y
+       depends on TCG && ARM
+       select ARM_GIC
+       select ARM_TIMER
+       select SD
+   EOF
+
+   echo "CONFIG_PVC02V=y" >> _build/qemu-8.2.2/configs/devices/arm-softmmu/default.mak
+   echo "arm_ss.add(when: 'CONFIG_PVC02V', if_true: files('pvc02v.c'))" >> _build/qemu-8.2.2/hw/arm/meson.build
+   ```
+4. **Compile native `qemu-system-arm.exe`**:
+   ```bash
+   cd _build/qemu-8.2.2
+   ./configure --target-list=arm-softmmu --enable-sdl --disable-werror
+   ninja -C build qemu-system-arm.exe
+   cd ../..
+   ```
+5. **Run on Windows** (use **`-display sdl`** instead of macOS's `-display cocoa`):
+   - **From MSYS2 UCRT64 terminal**:
+     ```bash
+     QEMU=$PWD/_build/qemu-8.2.2/build/qemu-system-arm.exe bash tools/run_nova.sh -display sdl
+     # Or with your own .RW2 RAW photo:
+     PVC02V_RAW=/c/photos/my_gx9.RW2 QEMU=$PWD/_build/qemu-8.2.2/build/qemu-system-arm.exe bash tools/run_nova.sh -display sdl
+     ```
+   - **Directly from Windows PowerShell** (once `_build/` images are generated; add `C:\msys64\ucrt64\bin` to `PATH` or copy its required `.dll`s next to `qemu-system-arm.exe`):
+     ```powershell
+     $env:PATH = "C:\msys64\ucrt64\bin;" + $env:PATH
+     $env:PVC02V_FLASH = "$PWD\_build\gx9_nova\gx9_flash_nova.bin"
+     $env:PVC02V_RAW   = "C:\photos\my_gx9.RW2"   # optional .RW2 RAW input
+     .\_build\qemu-8.2.2\build\qemu-system-arm.exe -M pvc02v -smp 4 -cpu cortex-a7 -m 1024 `
+       -drive "if=sd,format=raw,file=_build/gx9_nova/gx9_sdcard_nova.img" `
+       -device "loader,file=_build/gx9_full/loader1_patched.bin,addr=0x0" `
+       -device "loader,file=_build/gx9_full/loader2.bin,addr=0x60000000" `
+       -device "loader,file=_build/gx9_full/dram_sleep.bin,addr=0x60008000" `
+       -device "loader,file=_build/gx9_full/loader3.bin,addr=0x6000a000" `
+       -device "loader,file=_build/gx9_nova/program_nova.bin,addr=0x03e80000" `
+       -display sdl
+     ```
+   - *(Tip — Standalone Portable Folder)*: To run `qemu-system-arm.exe` on another Windows PC without MSYS2 installed, bundle its UCRT64 runtime DLLs into the same directory:
+     ```bash
+     ldd _build/qemu-8.2.2/build/qemu-system-arm.exe | awk '/\/ucrt64\/bin\// {print $3}' | xargs -I{} cp -n {} _build/qemu-8.2.2/build/
+     ```
+
+#### Option B: Windows 11 WSL2 (Ubuntu + WSLg GUI)
+If you already use **WSL2** on Windows 11 (which includes built-in WSLg graphical window support):
 ```bash
-# Interactive GUI window (macOS Cocoa)
+sudo apt update
+sudo apt install -y build-essential git curl xz-utils python3 python3-venv \
+  ninja-build meson pkg-config libglib2.0-dev libpixman-1-dev libsdl2-dev \
+  gcc-arm-none-eabi
+```
+Follow the exact same QEMU 8.2.2 injection steps as Linux (`./configure --target-list=arm-softmmu --enable-sdl --disable-werror && ninja -C build qemu-system-arm`), then launch directly onto your Windows desktop with:
+```bash
+bash tools/run_nova.sh -display sdl
+```
+
+### 3. Prepare Virtual Flash & SD Card Images
+Using your own official `GX9__V15.bin`:
+1. Unpack the firmware partitions into `_build/gx9_full/` and build the virtual NAND flash image using `emulator/scripts/mk_gx9_flash_full.py`.
+2. Build a base FAT16 virtual SD card image using `emulator/scripts/mk_gx9_sdcard.py`.
+3. Run `bash tools/build_nova.sh` to compile `GX9LDR.BIN` and generate the NOVA-enabled virtual flash (`_build/gx9_nova/gx9_flash_nova.bin`) and SD card (`_build/gx9_nova/gx9_sdcard_nova.img`) images.
+
+### 4. Launch the Virtual DC-GX9
+```bash
+# Interactive GUI window (macOS: -display cocoa | Windows & Linux: -display sdl)
 bash tools/run_nova.sh -display cocoa
 
 # Pure stock DC-GX9 V1.5 (without NOVA)
@@ -104,7 +208,7 @@ bash emulator/run_pvc02v.sh -display cocoa
 bash tools/run_nova.sh -display none -serial none -monitor none -gdb tcp:127.0.0.1:1234
 ```
 
-### 4. Supplying Your Own `.RW2` RAW Sensor Scene (Optional)
+### 5. Supplying Your Own `.RW2` RAW Sensor Scene (Optional)
 No `.RW2` photos are bundled in this repository (to protect personal photo/EXIF privacy and keep the repo lightweight). Without a `.RW2` file, the emulator automatically renders a built-in procedural Live View scene.
 
 To feed a **real 12-bit Panasonic `.RW2` photo** (e.g. shot on your own DC-GX9) into the virtual CMOS sensor & Venus ISP, use either method:
