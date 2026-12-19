@@ -114,12 +114,7 @@ typedef struct {
     uint8_t  ae_minss;
     int8_t   ae_expo_ofs;
     uint8_t  pad4[2];
-    uint8_t  halation;
-    uint8_t  watermark;
-    uint16_t focal_mm;
-    char     look_label[32];
 } nova_isp_mbox_t;
-_Static_assert(__builtin_offsetof(nova_isp_mbox_t, halation) == 0x8ECu, "mbox ext offset");
 
 #define NOVA_IO_MBOX_PA     0x11518000u
 #define NOVA_IO_MAGIC       0x4843544Eu   /* "NTCH" */
@@ -570,9 +565,7 @@ static int g_isp_hook_enabled = 0;
 static volatile uint8_t g_ab_bypass = 0;
 static uint32_t g_prev_keys;
 static int gx9_effective_grain_level(int base);
-extern int gx9_quick_card, gx9_clean_level, gx9_compact_hist, gx9_halation, gx9_watermark;
-static const char *gx9_active_look_label(void);
-static uint16_t gx9_current_focal_mm(void);
+extern int gx9_quick_card, gx9_clean_level, gx9_compact_hist;
 
 static void publish_ae_and_extras(volatile nova_isp_mbox_t *mb)
 {
@@ -605,13 +598,6 @@ static void publish_ae_and_extras(volatile nova_isp_mbox_t *mb)
     if (eo < -6) eo = -6;
     if (eo > 6) eo = 6;
     mb->ae_expo_ofs = (int8_t)eo;
-    mb->halation  = g_ab_bypass ? 0u : (uint8_t)((gx9_halation >= 0 && gx9_halation <= 3) ? gx9_halation : 0);
-    mb->watermark = g_ab_bypass ? 0u : (uint8_t)((gx9_watermark >= 0 && gx9_watermark <= 4) ? gx9_watermark : 0);
-    mb->focal_mm  = gx9_current_focal_mm();
-    const char *lbl = gx9_active_look_label();
-    for (int i = 0; i < 31 && lbl[i]; i++) mb->look_label[i] = lbl[i];
-    int llen = 0; while (llen < 31 && lbl[llen]) llen++;
-    for (int i = llen; i < 32; i++) mb->look_label[i] = '\0';
 }
 
 static void gx9_apply_bw_split_lut9(uint8_t lut[2187], int has_base);
@@ -651,8 +637,7 @@ static void publish_isp_mbox(int on)
             mb->grain = 0;
             mb->active = (uint8_t)((mb->lut_on || mb->mix_on || mb->lmonod || mb->ecm_on ||
                                     mb->ae_iso_lo || mb->ae_iso_hi ||
-                                    mb->ae_minss || mb->ae_expo_ofs ||
-                                    mb->halation || mb->watermark) ? 1u : 0u);
+                                    mb->ae_minss || mb->ae_expo_ofs) ? 1u : 0u);
         }
         mb->magic = NOVA_ISP_MAGIC;
         mb->seq = ++g_isp_seq;
@@ -1151,8 +1136,7 @@ static uint32_t gx9_still_grain_prep_hook(uint8_t *desc)
 {
     typedef uint32_t (*orig_prep_fn)(uint8_t *);
     uint32_t mode = ((orig_prep_fn)(GX9_STILL_GRAIN_ORIG_FN | 1u))(desc);
-    if (desc && !g_ab_bypass && (g_grain_cfg & 0x80000000u) &&
-        gx9_halation == 0 && gx9_watermark == 0) {
+    if (desc && !g_ab_bypass && (g_grain_cfg & 0x80000000u)) {
         int lv = gx9_effective_grain_level(feat_grain_level());
         if (lv > 0) {
             if (lv > 3) lv = 3;
@@ -2608,7 +2592,6 @@ void gx9_awb_lock_changed(void)
 
 void gx9_osd_clean_apply(void);
 void gx9_osd_clean_poll(void);
-void gx9_jpeg_post_sync(void);
 
 typedef struct {
     uint32_t magic;
@@ -2631,8 +2614,6 @@ typedef struct {
     int32_t  quick_card;
     int32_t  clean_level;
     int32_t  compact_hist;
-    int32_t  halation;
-    int32_t  watermark;
 } gx9_ext_cfg_t;
 #define GX9_EXT_MAGIC_V1 0x39584745u /* "EGX9" */
 #define GX9_EXT_MAGIC_V2 0x32584745u /* "EGX2" */
@@ -2707,8 +2688,6 @@ static void gx9_ext_fill_struct(gx9_ext_cfg_t *c)
     c->quick_card      = gx9_quick_card ? 1 : 0;
     c->clean_level     = gx9_clean_level ? 1 : 0;
     c->compact_hist    = gx9_compact_hist ? 1 : 0;
-    c->halation        = (gx9_halation >= 0 && gx9_halation <= 3) ? gx9_halation : 0;
-    c->watermark       = (gx9_watermark >= 0 && gx9_watermark <= 4) ? gx9_watermark : 0;
 }
 
 static void gx9_ext_apply_struct(const gx9_ext_cfg_t *c)
@@ -2731,8 +2710,6 @@ static void gx9_ext_apply_struct(const gx9_ext_cfg_t *c)
     gx9_quick_card      = c->quick_card ? 1 : 0;
     gx9_clean_level     = c->clean_level ? 1 : 0;
     gx9_compact_hist    = c->compact_hist ? 1 : 0;
-    gx9_halation        = (c->halation >= 0 && c->halation <= 3) ? c->halation : 0;
-    gx9_watermark       = (c->watermark >= 0 && c->watermark <= 4) ? c->watermark : 0;
 }
 
 static void gx9_ext_load(void)
@@ -2789,7 +2766,6 @@ static void gx9_ext_changed_nosave(void)
 {
     g_mix_hash = 0u; /* force 3D LUT rebuild on next tick */
     gx9_osd_clean_apply();
-    gx9_jpeg_post_sync();
     publish_isp_mbox(g_isp_hook_enabled);
 }
 
@@ -2821,8 +2797,6 @@ void gx9_ext_reset_all(void)
     gx9_quick_card      = 1;
     gx9_clean_level     = 0;
     gx9_compact_hist    = 0;
-    gx9_halation        = 0;
-    gx9_watermark       = 0;
     g_awb_latched       = 0;
     g_hl_delta          = 0;
     g_mix_hash          = 0u;
@@ -2830,7 +2804,6 @@ void gx9_ext_reset_all(void)
     p_file_remove("A:\\GX9EXT.CFG");
     grain_off();
     gx9_osd_clean_apply();
-    gx9_jpeg_post_sync();
     g9_night_poll();
     publish_isp_mbox(g_isp_hook_enabled);
 }
@@ -2976,17 +2949,6 @@ const char *gx9_recipe_name(void)
 }
 
 #include "gx9_osd_clean.inc"
-#include "gx9_jpeg_post.inc"
-
-static uint16_t gx9_current_focal_mm(void)
-{
-    uint32_t lptr = *(volatile uint32_t *)0x06291CD8u;
-    if (lptr >= 0x04000000u && lptr < 0x1E000000u && (lptr & 3u) == 0u) {
-        uint16_t mm = *(volatile uint16_t *)(lptr + 8u);
-        if (mm >= 4u && mm <= 2000u) return mm;
-    }
-    return 20u;
-}
 
 void gx9_recipe_apply_live(void)
 {
@@ -3098,7 +3060,6 @@ static void gx9_boot_apply(void)
     if (cfg.g9_night_lcd || cfg.g9_night_evf) g9_night_apply(0);
     feat_grain_changed();
     gx9_osd_clean_apply();
-    gx9_jpeg_post_sync();
     g_mix_hash = 0u;
     publish_isp_mbox(g_isp_hook_enabled);
 }
@@ -3966,7 +3927,6 @@ void nova_tick(uint32_t *key_status)
             ecm_poll();
             gx9_hl_poll();
             gx9_osd_clean_poll();
-            gx9_jpeg_post_sync();
             gx9_og_poll();
             gx9_br4k_poll();
             gx9_vq_poll();
@@ -3979,7 +3939,6 @@ void nova_tick(uint32_t *key_status)
         { int gl = g_ab_bypass ? 0 : gx9_effective_grain_level(feat_grain_level()); if (gl > 0 && (int)(g_grain_st & 0xfu) != gl) grain_set(gl, 0); else if (gl <= 0 && (g_grain_hooked || g_still_grain_hooked)) grain_off(); }
         g9_night_poll();
         ecm_poll();
-        gx9_jpeg_post_sync();
         gx9_og_poll();
         gx9_br4k_poll();
         gx9_vq_poll();

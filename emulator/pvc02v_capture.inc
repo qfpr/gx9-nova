@@ -968,8 +968,6 @@ static inline uint32_t pvc02v_codec_bus_to_cpu(uint32_t raw_addr)
     return raw_addr & 0x3FFFFFFFu;
 }
 
-#include "pvc02v_jpeg_post.inc"
-
 static void pvc02v_codec_stream_encode_kick(PVC02VState *s, int ch)
 {
     pvc02v_codec_lower_irqs(s, ch);
@@ -1041,7 +1039,6 @@ static void pvc02v_codec_stream_encode_kick(PVC02VState *s, int ch)
         if (s->raw_loaded) {
             uint32_t *still_rgb = g_malloc((size_t)dst_w * (size_t)dst_h * 4u);
             if (pvc02v_raw_isp_render_still(s, dst_w, dst_h, still_rgb)) {
-                pvc02v_apply_jpeg_post(s, still_rgb, dst_w, dst_h, false);
                 enc_len = pvc02v_jpeg_encode_rgb_q(still_rgb, dst_w,
                                                    dst_w, dst_h, dst_w, dst_h,
                                                    use_422, base_q, enc_buf, cap);
@@ -1108,7 +1105,6 @@ static void pvc02v_codec_stream_encode_kick(PVC02VState *s, int ch)
         if (s->raw_loaded) {
             uint32_t *sn_rgb = g_malloc((size_t)dst_w * (size_t)dst_h * 4u);
             if (pvc02v_raw_isp_render_still(s, dst_w, dst_h, sn_rgb)) {
-                pvc02v_apply_jpeg_post(s, sn_rgb, dst_w, dst_h, true);
                 enc_len = pvc02v_jpeg_encode_rgb_q(sn_rgb, dst_w,
                                                    dst_w, dst_h, dst_w, dst_h,
                                                    false, 88, enc_buf, cap);

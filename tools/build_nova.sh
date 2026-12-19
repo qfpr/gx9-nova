@@ -169,7 +169,7 @@ gx9_defs = """
 extern int gx9_organic_iq, gx9_split_hi, gx9_split_sh, gx9_split_str, gx9_vlog_assist, gx9_jpeg_hq, gx9_hl_protect;
 extern int gx9_recipe_idx, gx9_comp_guide, gx9_grain_iso_atten, gx9_shutter_flash, gx9_ab_mode, gx9_screen_lock, gx9_boot_mode, gx9_batt_hud;
 extern int gx9_bw_filter, gx9_awb_lock;
-extern int gx9_quick_card, gx9_clean_level, gx9_compact_hist, gx9_halation, gx9_watermark;
+extern int gx9_quick_card, gx9_clean_level, gx9_compact_hist;
 extern void gx9_ext_changed(void);
 extern void gx9_ext_reset_all(void);
 extern void gx9_awb_lock_changed(void);
@@ -201,8 +201,6 @@ static const char *const GX9_BOOTM[] = {"自动恢复上次", "固定开机默�
 static const char *const GX9_LANGS[] = {"简体中文", "English"};
 static const char *const GX9_BHUD[] = {"关闭", "电量 %", "电量 % + 电压"};
 static const char *const GX9_BWF[]  = {"关闭", "黄滤镜", "橙滤镜", "红滤镜", "绿滤镜"};
-static const char *const GX9_HALA[] = {"关闭", "轻度", "标准", "强"};
-static const char *const GX9_WMK[]  = {"关闭", "富士白框", "哈苏居中", "经典黑框", "透明角标"};
 static item it_gx9_split[] = {
  {"高光色调", IT_CHOICE, FL_NEW, IC_GRADIENT, &gx9_split_hi, GX9_TINT, N(GX9_TINT), 0,0,0,0, gx9_ext_ui_changed, 0, "3D LUT 高光与阴影分离色调", 0},
  {"阴影色调", IT_CHOICE, FL_NEW, IC_GRADIENT, &gx9_split_sh, GX9_TINT, N(GX9_TINT), 0,0,0,0, gx9_ext_ui_changed, 0, "3D LUT 高光与阴影分离色调", 0},
@@ -254,9 +252,7 @@ assert anchor_tex in s
 idx = s.index("\n", s.index(anchor_tex)) + 1
 org_row = ' {"有机画质", IT_CHOICE, FL_NEW, IC_TUNE, &gx9_organic_iq, GX9_ORG, N(GX9_ORG), 0,0,0,0, gx9_ext_ui_changed, 0, "降低数码降噪与白边，保留自然胶片画质", 0},\n'
 jhq_row = ' {"JPEG 画质", IT_CHOICE, FL_NEW, IC_SPEED, &gx9_jpeg_hq, GX9_JHQ, N(GX9_JHQ), 0,0,0,0, gx9_ext_ui_changed, 0, "提高静态照片 JPEG 编码质量，保留更多细节与颗粒", 0},\n'
-hala_row = ' {"胶片光晕", IT_CHOICE, FL_NEW, IC_BRIGHTNESS_6, &gx9_halation, GX9_HALA, N(GX9_HALA), 0,0,0,0, gx9_ext_ui_changed, 0, "在直出照片高光边缘渲染复古电影红橙光晕", 0},\n'
-wmk_row = ' {"相框水印", IT_CHOICE, FL_NEW, IC_PHOTO_CAMERA, &gx9_watermark, GX9_WMK, N(GX9_WMK), 0,0,0,0, gx9_ext_ui_changed, 0, "为直出照片添加无裁切白框或黑框并印制 M43 拍摄参数", 0},\n'
-s = s[:idx] + org_row + jhq_row + hala_row + wmk_row + s[idx:]
+s = s[:idx] + org_row + jhq_row + s[idx:]
 
 anchor_opts = '{"Options", IT_HEADER,'
 assert anchor_opts in s
@@ -380,7 +376,7 @@ PYEOF
     clang "${NFLAGS[@]}" -c "$OBJ/ui_gx9.c" -o "$obj" &
   elif [ "$base" = "cn_hooks" ]; then
     wait
-    python3 - <<'PYEOF' "$src" "$OBJ/cn_hooks_gx9.c" "$OUT/NOVAZH.BIN" "$OBJ/pages_gx9.c" "$OBJ/feat_gx9.c" "$HERE/nova/gx9_plat.c" "$HERE/nova/gx9_float_card.inc" "$HERE/nova/gx9_osd_clean.inc" "$HERE/nova/gx9_jpeg_post.inc"
+    python3 - <<'PYEOF' "$src" "$OBJ/cn_hooks_gx9.c" "$OUT/NOVAZH.BIN" "$OBJ/pages_gx9.c" "$OBJ/feat_gx9.c" "$HERE/nova/gx9_plat.c" "$HERE/nova/gx9_float_card.inc" "$HERE/nova/gx9_osd_clean.inc"
 import codecs, os, re, struct, sys
 from PIL import ImageFont, Image, ImageDraw
 
@@ -583,14 +579,6 @@ zh2en = {
     "锁定当前自动白平衡色温，防止连拍偏色": "Latch current AWB colour temperature to stop colour drift across bursts",
     "已锁定当前白平衡色温": "AWB colour temp locked",
     "已解除白平衡色温锁定": "AWB colour temp unlocked",
-    "胶片光晕": "Film halation",
-    "在直出照片高光边缘渲染复古电影红橙光晕": "Render warm cinema red-orange halation glow around specular highlights in JPEGs",
-    "相框水印": "Photo frame & EXIF",
-    "富士白框": "Fuji White",
-    "哈苏居中": "Hassy Center",
-    "经典黑框": "Classic Black",
-    "透明角标": "Corner EXIF",
-    "为直出照片添加无裁切白框或黑框并印制 M43 拍摄参数": "Add zero-crop gallery border with M43 crest & real-time EXIF to JPEGs",
     "快捷浮窗": "Quick LUT card",
     "取景时长按 AF/AE LOCK 键打开半透明胶片与 LUT 快捷切换窗": "Hold AF/AE LOCK in Live View to open the smoked-glass quick Film/LUT switcher",
     "极简水平仪": "Clean level gauge",
@@ -691,7 +679,7 @@ print("  [Safety Gate] Verified 0 GX80 hardcoded function pointers in GX9LDR.BIN
 ' "$OUT/GX9LDR.BIN"
 
 # Glyph Safety Gate: fail build if any injected CJK char is missing from NOVAZH.BIN (+ resident glyphs)
-python3 - <<'PYEOF' "$OUT/NOVAZH.BIN" "$OBJ/cn_hooks_gx9.c" "$OBJ/pages_gx9.c" "$OBJ/feat_gx9.c" "$HERE/nova/gx9_plat.c" "$HERE/nova/gx9_float_card.inc" "$HERE/nova/gx9_osd_clean.inc" "$HERE/nova/gx9_jpeg_post.inc"
+python3 - <<'PYEOF' "$OUT/NOVAZH.BIN" "$OBJ/cn_hooks_gx9.c" "$OBJ/pages_gx9.c" "$OBJ/feat_gx9.c" "$HERE/nova/gx9_plat.c" "$HERE/nova/gx9_float_card.inc" "$HERE/nova/gx9_osd_clean.inc"
 import codecs, re, struct, sys
 
 zh = open(sys.argv[1], "rb").read()

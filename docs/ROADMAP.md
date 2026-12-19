@@ -49,7 +49,6 @@ Legend: `✅ Implemented` | `🟡 In Progress` | `⬜ Planned` | `⏸️ Deferre
 | 7 | **B&W Optical Colour Filters (Yellow / Orange / Red / Green)** | ✅ Done | `Looks → B&W colour filter`; hardware-accelerated inside Venus 9×9×9 3D LUT via YCbCr→RGB filter weights + film S-curve (Live View, JPEG & video) |
 | 8 | **Live-View Smoked-Glass Quick Film/LUT Floating Card** | ✅ Done | Hold `AF/AE LOCK` (`G` in QEMU) for tear-free double-buffered card (`DISP.`/`Fn1`/touch tab switch, strict 3-way mutual exclusion, dials/touch slider) |
 | 9 | **Minimal Native Level Gauge & Compact Half-Height Histogram** | ✅ Done | `Overlays → Clean level gauge / Compact histogram`; FNV-1a verified `postboot1` halfword patches, 100% reversible |
-| 10 | **Direct-Out JPEG Cinema Halation & Zero-Crop EXIF Gallery Frames** | ✅ Done | `Looks → Film halation / Photo frame & EXIF`; CineStill red-orange bloom + 4 zero-crop frames with real-time EXIF & orientation rotation |
 
 ---
 

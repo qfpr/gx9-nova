@@ -28,8 +28,6 @@ This document lists **every menu item currently present in `gx9-nova` (all 7 tab
 | **JPEG 画质 (Super-Fine JPEG)** ★ | Choice | **GX9 Exclusive**: Hooks hardware JPEG Q-tables (`0x0408C344`) for near-lossless `Fine 95%` / `Super-Fine 98%` still JPEGs. |
 | **黑白滤镜 (B&W colour filter)** ★ | Choice | **GX9 Exclusive**: `Yellow / Orange / Red / Green` optical colour filters baked into the Venus 9×9×9 hardware 3D LUT. |
 | **锁定色温 (Lock AWB)** ★ | Toggle | **GX9 Exclusive**: Latches live 4-channel AWB gains inside `gx9_ip_push_hook` to prevent colour drift across bursts. |
-| **胶片光晕 (Film halation)** ★ | Choice | **GX9 Exclusive**: Renders warm CineStill red-orange highlight halation in still JPEGs (`Off / Light / Standard / Strong`; `.RW2` untouched). |
-| **相框水印 (Photo frame & EXIF)** ★ | Choice | **GX9 Exclusive**: Adds zero-crop gallery frames (`Fuji White / Hassy Center / Classic Black / Corner EXIF`) with M43 crest, real-time EXIF, and gravity-adaptive portrait rotation. |
 | **原图对比 (Before/After)** ★ | Choice | **GX9 Exclusive**: Hold `DISP.` or `Fn1` (`>= 0.28s`) to bypass LUT/mixer/split-toning/grain/WB; short press (`< 0.28s`) keeps native `DISP.`/`Fn1` intact. |
 
 ### 2. Video (`视频`)
@@ -66,7 +64,7 @@ This document lists **every menu item currently present in `gx9-nova` (all 7 tab
 ### 5. Interface (`界面`)
 | Menu Item | Type | Description |
 |---|---|---|
-| **Language** | Choice | Simplified to **`简体中文` / `English`** (keeps CJK glyph store resident in both modes so all 20 GX9-exclusive labels never render `?`). |
+| **Language** | Choice | Simplified to **`简体中文` / `English`** (keeps CJK glyph store resident in both modes so all 19 GX9-exclusive labels never render `?`). |
 | **Accent colour** | Choice | `Lumix yellow / Leica red / Teal / Mono`. |
 | **Open NOVA with** | Choice | `Hold MENU / Hold DISP. / Hold Fn1` (short press keeps normal camera function). |
 | **Status chip in live view** | Toggle | Shows compact active look / LUT chip at top center in Live View. |
