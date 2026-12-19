@@ -72,6 +72,48 @@
 
 ---
 
+## Camera Controls & Quick Floating Card Shortcuts ![Controls Quick Reference](https://img.shields.io/badge/ESSENTIAL-Camera_Controls_%26_Quick_LUT_Card-FF6B35?style=flat-square)
+
+> [!IMPORTANT]
+> **Two Essential Everyday Shortcuts:**
+> - **Long-press `MENU/SET` (~0.6 s)**: Open / close the **full NOVA menu** (configurable to `Hold DISP.` or `Hold Fn1` in `Interface → Open NOVA with`; short press always keeps stock camera behavior).
+> - **Long-press `AF/AE LOCK` (~0.4 s)**: Open the **Live-View Smoked-Glass Quick Film / LUT Floating Card** on the left without leaving Live View (short press replays native `AF/AE LOCK`; hold `G` in the QEMU emulator).
+
+### 1. Live-View Quick Film / LUT Floating Card Shortcuts
+
+| Button / Touch Action | Function |
+|---|---|
+| **Long-press `AF/AE LOCK` (~0.4 s)** | **Open the left smoked-glass Quick Card** in plain Live View (short press preserves native AF/AE Lock) |
+| **`DISP.` / `Fn1` / Tap top tabs** | Cycle between **Recipes ↔ Films ↔ Live LUT** (strict 3-way mutual exclusion: picking a preset in one tab automatically resets the other two to `Off`) |
+| **`▲` / `▼` D-pad · Front/Rear Dials · Tap row** | Browse and **live-apply** Recipes / Film Stocks / Real-Time LUTs (holding `▲`/`▼` auto-repeats) |
+| **`◀` / `▶` D-pad · Bottom touch slider** | Adjust active Look or LUT **strength in real time (`±10%` per press)** |
+| **Short-press `AF/AE LOCK`** *(while card is open)* | Toggle live **Before / After original bypass** (instantly compare against stock ungraded image) |
+| **Half-shutter / Record / Playback** | **Instant zero-latency dismissal** and immediate passthrough to native AF/shutter, video record, or playback |
+| **`Fn2` / `MENU/SET` / Tap outside card** | Close the floating card and return to plain Live View |
+
+### 2. NOVA Menu & 3D Film Shelf Controls
+
+| Button / Touch Action | Function |
+|---|---|
+| **Long-press `MENU/SET` (~0.6 s)** | Open or close the NOVA menu (short press opens stock Panasonic menu) |
+| **`▲` / `▼` D-pad · Touch** | Navigate menu rows (in the 3D Film Shelf, `▲`/`▼` switches film categories) |
+| **`◀` / `▶` D-pad · Touch slider** | Change toggle/choice values or adjust sliders (in the 3D Film Shelf, `◀`/`▶` scrolls canisters) |
+| **`SET` (center) · Tap** | Enter submenu, load selected Film / LUT, or trigger action |
+| **`Fn2` (Back) · Top-left `< Back`** | Go back one level; press from Home or tap top-right `✕` to exit NOVA |
+| **`DISP.` · Top-right Eye icon** | Hide menu overlay to **live-preview** current grading / curve on the Live View feed |
+| **Playback (`▶`)** *(in 3D Film Shelf)* | View film stock details & characteristics |
+
+### 3. Shooting Assist & System Shortcuts
+
+| Button Combination | Function |
+|---|---|
+| **Hold `DISP.` or `Fn1` (`≥ 0.28 s`)** | **Instant Before / After Comparison** *(enable in `Looks → Before/After`)*: bypasses all LUTs/colour/grain/WB while held; short press keeps stock button function |
+| **Long-press NOVA open key** *(while locked)* | Unlock **Tripod / Timelapse Screen & Key Lock** (shutter & record remain active while locked) |
+| **Hold `DISP.` during stub load** | **Safe Mode Skip**: skips loading `GX9LDR.BIN` on boot |
+| **[Playback (`▶`) + `AF/AE LOCK` + D-pad `Right`] + Power `ON`** | Enter GX9 Service Mode (for Android OTG or Desktop RAM loader) |
+
+---
+
 ## What's Included on LUMIX DC-GX9 V1.5
 
 ### Core NOVA Features (Ported & Verified on Real GX9 V1.5)
