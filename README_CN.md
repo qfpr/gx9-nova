@@ -53,7 +53,7 @@
 - ![零变砖风险](https://img.shields.io/badge/%E5%AE%89%E5%85%A8-100%25_%E7%BA%AF%E5%86%85%E5%AD%98_%C2%B7_%E5%85%8D%E5%88%B7%E6%9C%BA-2EA043?style=flat-square) **100% 纯内存、免刷机、零变砖风险**：不改写机身任何闪存分区；抠电池 2~3 秒即恢复 100% 纯原厂。
 - ![零待机耗电](https://img.shields.io/badge/%E7%BB%AD%E8%88%AA-%E4%B8%8D%E6%8B%94%E7%94%B5%E6%B1%A0%E6%8C%81%E4%B9%85%E9%A9%BB%E7%95%99_%C2%B7_0%25_%E5%BE%85%E6%9C%BA%E8%80%97%E7%94%B5-0969DA?style=flat-square) **不拔电池即持久驻留，关机零额外耗电**：GX9 拨 `OFF` 时原厂本身就走 DRAM 浅休眠保电，NOVA 随内存秒唤醒，关机待机耗电与原厂 100% 一致。
 - ![硬件加速](https://img.shields.io/badge/%E7%A1%AC%E4%BB%B6-Venus_Engine_3D_LUT_%E4%B8%8E_ISP-8250DF?style=flat-square) **全走 Venus Engine 硬件管线**：3D LUT、色调曲线、胶片颗粒、分离色调、黑白彩色滤镜、有机画质与超精细 JPEG 量化表全部交给松下原生 ISP/JPEG 硬件电路完成，不靠 CPU 软算拖慢取景。
-- ![安卓 OTG](https://img.shields.io/badge/%E6%89%8B%E6%9C%BA%E5%BC%95%E5%AF%BC-%E5%AE%89%E5%8D%93_USB--OTG_%E4%B8%80%E9%94%AE%E5%8A%A0%E8%BD%BD_%2829KB%29-BF3989?style=flat-square) **独立安卓手机 USB-OTG 引导器（29 KB）**：外出无需电脑，任意 Android 7.0+ 手机插 OTG 线 5 秒完成纯内存引导。
+- ![全平台引导器](https://img.shields.io/badge/%E5%85%A8%E5%B9%B3%E5%8F%B0%E5%BC%95%E5%AF%BC-Android_%2F_macOS_%E9%80%9A%E7%94%A8_%2F_Win_%2F_Linux-BF3989?style=flat-square) **全平台零依赖独立引导器（免装 Python / libusb）**：提供 **安卓 OTG 手机端（29 KB APK）**、**macOS 通用版（Apple Silicon + Intel，原生 IOKit）**、**Windows x64（`.exe`，原生 WinUSB）** 与 **Linux（`x64 / arm64` 静态二进制）**，均内置完整引导代码与逐字节回读校验。
 - ![中英双语](https://img.shields.io/badge/%E5%8F%8C%E8%AF%AD-100%25_%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87_%2F_English-1F883D?style=flat-square) **100% 中/英双语界面**：`界面 → 语言` 一键切换 `简体中文` / `English`，连同全部 19 项 GX9 独占菜单与提示均已完整双语化。
 - ![硬件仿真器](https://img.shields.io/badge/%E4%BB%BF%E7%9C%9F%E5%99%A8-QEMU_GX9_%E7%A1%AC%E4%BB%B6%E7%BA%A7%E8%99%9A%E6%8B%9F%E7%9B%B8%E6%9C%BA-D29922?style=flat-square) **附带完整硬件级 GX9 QEMU 虚拟相机仿真器（`emulator/`）**：直接在电脑上运行未经修改的官方 GX9 V1.5 RTOS 固件，支持真实 `.RW2` 传感器、虚拟 M43 镜头、拍照写卡、回放、触控与拨盘。
 
@@ -149,9 +149,12 @@
 ### 第二步：进工程模式一键引导（纯内存，不刷机）
 1. 相机先拨到 **关机（`OFF`）**。
 2. 同时按住 **【回放（`▶`）+ `AF/AE LOCK` + 方向键右】** 不放，拨动电源开关 **开机（`ON`）** 进入工程模式。
-3. 通过 USB 线连接相机：
+3. 通过 USB 线连接相机，从 **GitHub Releases** 选择对应平台的独立引导器运行（均免装 Python 与 `libusb`）：
    - **方式 A（推荐 · 安卓手机 OTG）**：安装 `GX9_NOVA_Loader.apk`（vivo/OPPO 等手机需先在系统设置中打开 **OTG 开关**），插上 USB-OTG 线并授权 → 点击 **「一键加载 NOVA」**（详见 [docs/zh/ANDROID_LOADER.md](docs/zh/ANDROID_LOADER.md)）。
-   - **方式 B（macOS / Linux 电脑）**：
+   - **方式 B（macOS Apple Silicon + Intel 通用版）**：下载 `gx9-nova-loader-macos-universal`，首次赋予执行权限（`chmod +x gx9-nova-loader-macos-universal`）后运行 `./gx9-nova-loader-macos-universal`（原生 IOKit 直连，无需 Homebrew/libusb）。
+   - **方式 C（Windows x64）**：下载 `gx9-nova-loader-windows-x64.exe` 直接双击即可一键注入（Windows 首次使用需用 [Zadig](https://zadig.akeo.ie/) 将 `VID 04DA / PID 2370` 绑定一次 `WinUSB` 驱动）。
+   - **方式 D（Linux `x64 / arm64` 静态版）**：下载 `gx9-nova-loader-linux-x64`（或 `linux-arm64`），`chmod +x` 后运行 `sudo ./gx9-nova-loader-linux-x64`（或配置 `04da:2370` udev 规则免 sudo）。
+   - **方式 E（Python 开发者脚本）**：
      ```bash
      DYLD_LIBRARY_PATH=/opt/homebrew/lib python3 tools/gx9_ram_inject.py --inject
      ```
@@ -208,6 +211,10 @@
 3. 编译安卓 OTG 引导器 APK（需 JDK 17+ 与 Android SDK Build-Tools）：
    ```bash
    bash android_loader/build_apk.sh
+   ```
+4. 编译全平台桌面端独立引导器（`macOS 通用版` / `Windows x64` / `Linux x64 & arm64`，需 Apple Clang 与 `zig`）：
+   ```bash
+   bash desktop_loader/build_desktop.sh
    ```
 
 ---

@@ -26,6 +26,16 @@ cp "$WS/nova/android_loader/AndroidManifest.xml" "$WS/nova/android_loader/build_
 rm -rf "$HERE/android_loader/src" "$HERE/android_loader/res" "$HERE/android_loader/test" "$HERE/android_loader/firmware_bins"
 cp -R "$WS/nova/android_loader/src" "$WS/nova/android_loader/res" "$WS/nova/android_loader/test" "$WS/nova/android_loader/firmware_bins" "$HERE/android_loader/"
 
+echo "==> Syncing Standalone Desktop RAM Loaders (macOS / Windows / Linux)..."
+mkdir -p "$HERE/desktop_loader"
+cp "$WS/nova/desktop_loader/gx9_usb.h" \
+   "$WS/nova/desktop_loader/gx9_loader_main.c" \
+   "$WS/nova/desktop_loader/usb_macos.c" \
+   "$WS/nova/desktop_loader/usb_linux.c" \
+   "$WS/nova/desktop_loader/usb_windows.c" \
+   "$WS/nova/desktop_loader/build_desktop.sh" \
+   "$HERE/desktop_loader/"
+
 echo "==> Syncing GX9 QEMU Virtual Camera Emulator..."
 cp "$WS/vcam/pvc02v.c" "$WS/vcam/"pvc02v_*.inc "$WS/vcam/run_pvc02v.sh" "$HERE/emulator/"
 cp "$WS/tools/mk_gx9_flash_full.py" \
@@ -36,7 +46,9 @@ cp "$WS/tools/mk_gx9_flash_full.py" \
 
 echo "==> Refreshing gitignored release_assets/ (for GitHub Releases upload)..."
 mkdir -p "$HERE/release_assets"
-for f in GX9LDR.BIN NOVAZH.BIN NOVALUTS.BIN GX9_NOVA_Loader.apk; do
+for f in GX9LDR.BIN NOVAZH.BIN NOVALUTS.BIN GX9_NOVA_Loader.apk \
+         gx9-nova-loader-macos-universal gx9-nova-loader-windows-x64.exe \
+         gx9-nova-loader-linux-x64 gx9-nova-loader-linux-arm64; do
   if [ -f "$WS/_build/gx9_nova/$f" ]; then
     cp "$WS/_build/gx9_nova/$f" "$HERE/release_assets/"
   fi

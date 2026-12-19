@@ -55,7 +55,7 @@
 - ![Zero Brick Risk](https://img.shields.io/badge/SAFE-100%25_RAM--Only_%2F_Zero_Flashing-2EA043?style=flat-square) **100% Non-Destructive & RAM-Only**: Never writes to, erases, or modifies the camera's internal NAND Flash or factory calibration partitions. Pull the battery for 2–3 seconds and the camera is **100% stock** again.
 - ![Zero Drain](https://img.shields.io/badge/POWER-0%25_Extra_Standby_Drain-0969DA?style=flat-square) **Instant Wake via Native DRAM Self-Refresh**: Because the GX9 keeps DDR in low-power self-refresh when switched `OFF`, NOVA stays resident across normal power-switch cycles with **0% extra standby battery drain**.
 - ![Venus Engine](https://img.shields.io/badge/HARDWARE-Venus_Engine_3D_LUT_%26_ISP-8250DF?style=flat-square) **Hardware-Accelerated Venus Engine Pipeline**: 3D LUTs, tone curves, film grain, split toning, B&W optical filters, organic IQ, and Super-Fine JPEG quantization run inside Panasonic's native Venus Engine ISP/JPEG hardware — not slow CPU pixel loops.
-- ![Android OTG](https://img.shields.io/badge/MOBILE-Android_USB--OTG_Loader_%2829KB%29-BF3989?style=flat-square) **Standalone Android USB-OTG Loader App**: Boot NOVA in the field from any Android 7.0+ phone using a USB-OTG cable — no PC required.
+- ![Android OTG](https://img.shields.io/badge/MOBILE-Android_USB--OTG_Loader_%2829KB%29-BF3989?style=flat-square) **Standalone Native Loaders for All Platforms (Zero Python / Zero libusb)**: Ready-to-run standalone RAM loaders for **Android USB-OTG (29 KB APK)**, **macOS Universal (`arm64` + `x86_64`, native IOKit)**, **Windows x64 (`.exe`, native WinUSB)**, and **Linux (`x86_64` & `arm64` static ELF)** — all embedding the exact same verified RAM payloads.
 - ![QEMU Emulator](https://img.shields.io/badge/EMULATOR-Full_GX9_QEMU_Virtual_Camera-D29922?style=flat-square) **Full GX9 Hardware Emulator Included (`emulator/`)**: Run the unmodified official GX9 V1.5 ARMv7 RTOS firmware on QEMU 8.2.2 with virtual CMOS `.RW2` RAW sensor, live ISP, virtual M43 lens, hardware JPEG encode/decode, playback, capacitive touchscreen, rotary dials, and persistent NAND.
 
 ---
@@ -170,11 +170,13 @@ Safely eject the SD card and insert it into the GX9.
 ### Step 2: Enter Service Mode & Boot NOVA (RAM-Only)
 1. Power the camera **OFF**.
 2. Hold **[Playback (`▶`) + `AF/AE LOCK` + D-pad `Right`]** simultaneously and flip the power switch to **ON** to enter Service Mode.
-3. Connect the camera via USB and run either:
+3. Connect the camera via USB and run your preferred standalone loader from **GitHub Releases** (no Python or `libusb` required):
    - **Option A — Android Phone (Recommended in the field)**: Install `GX9_NOVA_Loader.apk`, enable OTG in Android settings, connect with a USB-OTG cable, grant USB permission, and tap **"一键加载 NOVA"** (see [docs/ANDROID_LOADER.md](docs/ANDROID_LOADER.md)).
-   - **Option B — macOS / Linux PC**:
+   - **Option B — macOS (Apple Silicon & Intel Universal)**: Download `gx9-nova-loader-macos-universal`, make executable once (`chmod +x gx9-nova-loader-macos-universal`), and run `./gx9-nova-loader-macos-universal` (native IOKit — no Homebrew or `libusb` needed).
+   - **Option C — Windows (x64)**: Download `gx9-nova-loader-windows-x64.exe` and double-click to inject (first-time Windows setup: bind `WinUSB` to `VID 04DA / PID 2370` once using [Zadig](https://zadig.akeo.ie/)).
+   - **Option D — Linux (`x86_64` / `arm64` Static Binary)**: Download `gx9-nova-loader-linux-x64` (or `linux-arm64`), `chmod +x`, and run `sudo ./gx9-nova-loader-linux-x64` (or add a `04da:2370` udev rule).
+   - **Option E — Python Developer Script**:
      ```bash
-     # macOS (Homebrew libusb)
      DYLD_LIBRARY_PATH=/opt/homebrew/lib python3 tools/gx9_ram_inject.py --inject
      ```
 4. Once it reports success, **unplug the USB cable and tap the camera touchscreen once**. NOVA loads `A:\GX9LDR.BIN` into RAM and opens immediately.
@@ -235,6 +237,10 @@ You can load official **Panasonic LUMIX Lab / LUMIX Club** Real-Time LUTs or any
 3. To build the Android USB-OTG Loader APK (requires JDK 17+ and Android SDK Build-Tools):
    ```bash
    bash android_loader/build_apk.sh
+   ```
+4. To build the standalone desktop loaders (`macOS Universal`, `Windows x64`, `Linux x64/arm64`; requires Apple Clang + `zig`):
+   ```bash
+   bash desktop_loader/build_desktop.sh
    ```
 
 ---
