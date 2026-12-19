@@ -1618,11 +1618,10 @@ static void gx9_br4k_poll(void)
     }
     g_br4k_last = want;
 }
-/* Real-HW GX9 MP4 FHD 60p/50p Bitrate Unlock (28 / 42 / 50 / 56 Mbps)
+/* Real-HW GX9 MP4 FHD 60p/50p Bitrate Unlock (28 / 42 Mbps)
  * Verified 1920x1088 MP4 59.94p (0x043601E8) & 50.00p (0x0436025C) entries.
- * Stays strictly inside H.264 Level 4.2 (62.5 Mbps cap, cls=1) matching Panasonic's
- * own adjacent 50M Level 4.2 entry (0x04360100) for zero dropped frames. */
-int gx9_brfhd = 0; /* 0=Camera 28M, 1=42M, 2=50M, 3=56M */
+ * 42M stays smooth on real GX9 hardware without stuttering (cls=1, Level 4.2). */
+int gx9_brfhd = 0; /* 0=Camera 28M, 1=42M */
 static const uint32_t g_brfhd_entries[2] = { 0x043601E8u, 0x0436025Cu };
 static int g_brfhd_last = -1;
 static uint8_t g_brfhd_ok = 0;
@@ -1630,7 +1629,7 @@ static uint8_t g_brfhd_ok = 0;
 static void gx9_brfhd_poll(void)
 {
     int want = gx9_brfhd;
-    if (want < 0 || want > 3) want = 0;
+    if (want < 0 || want > 1) want = 0;
     if (want == g_brfhd_last) return;
     if (p_recording()) return; /* never touch encoder bitrate while recording */
     if (!g_brfhd_ok) {
@@ -1644,8 +1643,8 @@ static void gx9_brfhd_poll(void)
         if (!ok) { g_brfhd_last = want; return; }
         g_brfhd_ok = 1u;
     }
-    static const uint32_t pk_tbl[4] = { 28000000u, 42000000u, 50000000u, 56000000u };
-    static const uint32_t tg_tbl[4] = { 27000000u, 40320000u, 48000000u, 53760000u };
+    static const uint32_t pk_tbl[2] = { 28000000u, 42000000u };
+    static const uint32_t tg_tbl[2] = { 27000000u, 40320000u };
     uint32_t pk  = pk_tbl[want];
     uint32_t tg  = tg_tbl[want];
     for (int i = 0; i < 2; i++) {
@@ -2207,7 +2206,6 @@ void gx9_ext_changed(void);
 static void gx9_ext_save(void);
 static void update_closed_hud(int force);
 #include "gx9_float_card.inc"
-#include "gx9_timer.inc"
 
 static uint8_t g_prev_batt_hud_on = 0;
 static uint8_t g_batt_clear_commits = 0;
@@ -2220,10 +2218,7 @@ static void update_closed_hud(int force)
     char chip_txt[80];
     chip_txt[0] = '\0';
     int chip_kind = 0;
-    if (gx9_timer_is_active()) {
-        gx9_timer_chip_text(chip_txt, (int)sizeof(chip_txt));
-        chip_kind = 3;
-    } else if (gx9_screen_lock) {
+    if (gx9_screen_lock) {
         strcpy(chip_txt, "\xe5\xb7\xb2\xe9\x94\x81\xe5\xb1\x8f\xef\xbc\x9a\xe9\x95\xbf\xe6\x8c\x89\xe8\x8f\x9c\xe5\x8d\x95\xe9\x94\xae\xe8\xa7\xa3\xe9\x94\x81"); /* 已锁屏：长按菜单键解锁 */
         chip_kind = 3;
     } else if (g_ab_bypass) {
@@ -2656,11 +2651,6 @@ typedef struct {
     int32_t  clean_level;
     int32_t  compact_hist;
     int32_t  brfhd;
-    int32_t  timer_mode;
-    int32_t  timer_bulb;
-    int32_t  timer_intv;
-    int32_t  timer_shots;
-    int32_t  timer_delay;
 } gx9_ext_cfg_t;
 #define GX9_EXT_MAGIC_V1 0x39584745u /* "EGX9" */
 #define GX9_EXT_MAGIC_V2 0x32584745u /* "EGX2" */
@@ -2736,12 +2726,7 @@ static void gx9_ext_fill_struct(gx9_ext_cfg_t *c)
     c->quick_card      = gx9_quick_card ? 1 : 0;
     c->clean_level     = gx9_clean_level ? 1 : 0;
     c->compact_hist    = gx9_compact_hist ? 1 : 0;
-    c->brfhd           = gx9_brfhd;
-    c->timer_mode      = gx9_timer_mode;
-    c->timer_bulb      = gx9_timer_bulb;
-    c->timer_intv      = gx9_timer_intv;
-    c->timer_shots     = gx9_timer_shots;
-    c->timer_delay     = gx9_timer_delay;
+    c->brfhd           = gx9_brfhd ? 1 : 0;
 }
 
 static void gx9_ext_apply_struct(const gx9_ext_cfg_t *c)
@@ -2764,12 +2749,7 @@ static void gx9_ext_apply_struct(const gx9_ext_cfg_t *c)
     gx9_quick_card      = c->quick_card ? 1 : 0;
     gx9_clean_level     = c->clean_level ? 1 : 0;
     gx9_compact_hist    = c->compact_hist ? 1 : 0;
-    gx9_brfhd           = (c->brfhd >= 0 && c->brfhd <= 3) ? c->brfhd : 0;
-    gx9_timer_mode      = (c->timer_mode >= 0 && c->timer_mode <= 2) ? c->timer_mode : 0;
-    gx9_timer_bulb      = (c->timer_bulb >= 0 && c->timer_bulb <= 8) ? c->timer_bulb : 2;
-    gx9_timer_intv      = (c->timer_intv >= 0 && c->timer_intv <= 5) ? c->timer_intv : 1;
-    gx9_timer_shots     = (c->timer_shots >= 0 && c->timer_shots <= 6) ? c->timer_shots : 2;
-    gx9_timer_delay     = (c->timer_delay >= 0 && c->timer_delay <= 2) ? c->timer_delay : 0;
+    gx9_brfhd           = (c->brfhd == 1) ? 1 : 0;
 }
 
 static void gx9_ext_load(void)
@@ -2778,9 +2758,6 @@ static void gx9_ext_load(void)
     memset(&c, 0, sizeof(c));
     c.split_str   = 40;
     c.quick_card  = 1;
-    c.timer_bulb  = 2;
-    c.timer_intv  = 1;
-    c.timer_shots = 2;
     gx9_quick_card = 1;
     int n = p_file_read("A:\\GX9EXT.CFG", &c, sizeof(c));
     if (n >= 24 && (c.magic == GX9_EXT_MAGIC || c.magic == GX9_EXT_MAGIC_V5 ||
@@ -2869,12 +2846,6 @@ void gx9_ext_reset_all(void)
     gx9_clean_level     = 0;
     gx9_compact_hist    = 0;
     gx9_brfhd           = 0;
-    gx9_timer_mode      = 0;
-    gx9_timer_bulb      = 2;
-    gx9_timer_intv      = 1;
-    gx9_timer_shots     = 2;
-    gx9_timer_delay     = 0;
-    gx9_timer_stop(0);
     gx9_brfhd_poll();
     g_awb_latched       = 0;
     g_hl_delta          = 0;
@@ -3897,18 +3868,11 @@ void nova_tick(uint32_t *key_status)
         if (!is_open && g_plain_stable_ticks >= 25u) update_closed_hud(1);
     }
 
-    /* Live-view Smoked-Glass Quick Film/LUT Floating Card (hold AF/AE LOCK) & Bulb/Interval Timer */
+    /* Live-view Smoked-Glass Quick Film/LUT Floating Card (hold AF/AE LOCK) */
     static uint8_t  g_float_prev_open = 0;
     static uint32_t g_float_prev_hash = 0;
-    static uint8_t  g_tmr_prev_active = 0;
     if (!is_open) {
         gx9_float_tick(key_status);
-        gx9_timer_tick(key_status);
-        uint8_t tmr_now = (uint8_t)gx9_timer_is_active();
-        if (tmr_now || g_tmr_prev_active) {
-            if (g_plain_stable_ticks >= 25u) update_closed_hud(0);
-        }
-        g_tmr_prev_active = tmr_now;
     }
 
     /* Phase 2: Drain real-HW native touchscreen events intercepted at 0x03F6D3E8 */
