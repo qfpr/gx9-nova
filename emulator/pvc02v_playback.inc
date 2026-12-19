@@ -1091,6 +1091,34 @@ static uint64_t pvc02v_imgproc_read(void *opaque, hwaddr offset, unsigned size)
     return v;
 }
 
+static uint32_t pvc02v_imgproc_dst_y_pa(int ch)
+{
+    hwaddr base = 0x7C02D000ULL + (ch ? 0x200ULL : 0ULL);
+    uint16_t r5c = 0, r6a = 0, r6c = 0;
+    address_space_read(&address_space_memory, base + 0x5Cu,
+                       MEMTXATTRS_UNSPECIFIED, &r5c, 2);
+    address_space_read(&address_space_memory, base + 0x6Au,
+                       MEMTXATTRS_UNSPECIFIED, &r6a, 2);
+    address_space_read(&address_space_memory, base + 0x6Cu,
+                       MEMTXATTRS_UNSPECIFIED, &r6c, 2);
+    uint32_t hi16 = ((uint32_t)r5c & 0xF000u) | ((uint32_t)r6c & 0x0FFFu);
+    return ((hi16 << 16) | (uint32_t)r6a) & 0x3FFFFFFFu;
+}
+
+static void pvc02v_pb_bind_slot_y(PVC02VState *s, int slot, uint32_t y_pa)
+{
+    if (slot < 0 || slot >= PVC02V_PB_SLOTS || y_pa == 0) {
+        return;
+    }
+    for (int i = 0; i < PVC02V_PB_SLOTS; i++) {
+        if (i != slot && s->pb_slot_valid[i] && s->pb_slot_y_addr[i] == y_pa) {
+            s->pb_slot_valid[i] = false;
+            s->pb_slot_y_addr[i] = 0;
+        }
+    }
+    s->pb_slot_y_addr[slot] = y_pa;
+}
+
 static void pvc02v_imgproc_write(void *opaque, hwaddr offset, uint64_t value,
                                  unsigned size)
 {
@@ -1099,6 +1127,15 @@ static void pvc02v_imgproc_write(void *opaque, hwaddr offset, uint64_t value,
         memcpy(s->imgproc_regs + offset, &value, size);
     }
     if (offset == 0x016 && (value & 0xFFFFu) != 0) {
+        uint32_t dst_y = pvc02v_imgproc_dst_y_pa(0);
+        if ((value & 0x0400u) != 0 && s->pb_pending_slot[0] >= 0) {
+            int pslot = s->pb_pending_slot[0];
+            s->pb_pending_slot[0] = -1;
+            if (dst_y != 0 && s->pb_slot_valid[pslot]) {
+                pvc02v_pb_bind_slot_y(s, pslot, dst_y);
+                s->osd_dirty = true;
+            }
+        }
         if (s->imgproc_lower_timer[0]) {
             timer_del(s->imgproc_lower_timer[0]);
         }
@@ -1108,10 +1145,19 @@ static void pvc02v_imgproc_write(void *opaque, hwaddr offset, uint64_t value,
         timer_mod_ns(s->imgproc_timer[0],
                      qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + 100000LL);
         if (s->jdec_trace) {
-            fprintf(stderr, "[imgproc] ch0 kick val=0x%x -> INTID 222\n",
-                    (unsigned)(value & 0xFFFFu));
+            fprintf(stderr, "[imgproc] ch0 kick val=0x%x dstY=0x%08x -> INTID 222\n",
+                    (unsigned)(value & 0xFFFFu), dst_y);
         }
     } else if (offset == 0x816 && (value & 0xFFFFu) != 0) {
+        uint32_t dst_y = pvc02v_imgproc_dst_y_pa(1);
+        if ((value & 0x0400u) != 0 && s->pb_pending_slot[1] >= 0) {
+            int pslot = s->pb_pending_slot[1];
+            s->pb_pending_slot[1] = -1;
+            if (dst_y != 0 && s->pb_slot_valid[pslot]) {
+                pvc02v_pb_bind_slot_y(s, pslot, dst_y);
+                s->osd_dirty = true;
+            }
+        }
         if (s->imgproc_lower_timer[1]) {
             timer_del(s->imgproc_lower_timer[1]);
         }
@@ -1124,8 +1170,8 @@ static void pvc02v_imgproc_write(void *opaque, hwaddr offset, uint64_t value,
         timer_mod_ns(s->imgproc_timer[1],
                      qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + 15000000LL);
         if (s->jdec_trace) {
-            fprintf(stderr, "[imgproc] ch1 kick val=0x%x -> INTID 223\n",
-                    (unsigned)(value & 0xFFFFu));
+            fprintf(stderr, "[imgproc] ch1 kick val=0x%x dstY=0x%08x -> INTID 223\n",
+                    (unsigned)(value & 0xFFFFu), dst_y);
         }
     }
 }
@@ -1182,6 +1228,8 @@ static void pvc02v_playback_init(PVC02VState *s, MemoryRegion *sysmem)
         s->pb_slot_valid[i] = false;
     }
     s->pb_slot_seq_next = 0;
+    s->pb_pending_slot[0] = -1;
+    s->pb_pending_slot[1] = -1;
     s->pb_active_y_addr = 0;
     s->pb_active_mute = 0;
     s->pb_decoded_valid = false;
@@ -1278,8 +1326,9 @@ static void pvc02v_codec_decode_kick(PVC02VState *s, int ch)
         g_free(src_copy);
 
         if (ok && dec.width > 0 && dec.height > 0) {
-            /* Choose an unused or oldest non-active playback slot so background
-             * prefetch decodes do not clobber the frame currently on screen. */
+            bool is_inline_pipe = ((dst_y_raw & 0xF0000000u) == 0xB0000000u);
+            /* Choose an unused or oldest non-active, non-pending playback slot
+             * so background prefetch decodes never clobber the active frame. */
             int slot = -1;
             uint32_t best_seq = UINT32_MAX;
             for (int i = 0; i < PVC02V_PB_SLOTS; i++) {
@@ -1291,6 +1340,8 @@ static void pvc02v_codec_decode_kick(PVC02VState *s, int ch)
             if (slot < 0) {
                 for (int i = 0; i < PVC02V_PB_SLOTS; i++) {
                     if (s->pb_slot_y_addr[i] != s->pb_active_y_addr &&
+                        i != s->pb_pending_slot[0] &&
+                        i != s->pb_pending_slot[1] &&
                         s->pb_slot_seq[i] < best_seq) {
                         best_seq = s->pb_slot_seq[i];
                         slot = i;
@@ -1344,6 +1395,9 @@ static void pvc02v_codec_decode_kick(PVC02VState *s, int ch)
                     s->pb_slot_valid[slot] = true;
                     s->pb_slot_y_addr[slot] = 0;
                     s->pb_slot_seq[slot] = ++s->pb_slot_seq_next;
+                    if (is_inline_pipe) {
+                        s->pb_pending_slot[ch & 1] = slot;
+                    }
                 }
                 if (s->pb_pipe_fb && dst_fb != s->pb_pipe_fb) {
                     memcpy(s->pb_pipe_fb, dst_fb, npix * sizeof(uint32_t));
@@ -1358,9 +1412,9 @@ static void pvc02v_codec_decode_kick(PVC02VState *s, int ch)
              * Playback display plane. */
             if (s->jdec_trace || s->codec_trace) {
                 fprintf(stderr,
-                        "[codec%d-dec] decoded %dx%d raw=0x%08x src=0x%08x (%uB) dstY=0x%08x dstC=0x%08x\n",
+                        "[codec%d-dec] decoded %dx%d raw=0x%08x src=0x%08x (%uB) dstY=0x%08x dstC=0x%08x slot=%d\n",
                         ch, dec.width, dec.height, raw_src, src_addr, src_len,
-                        dst_y_raw, dst_c_raw);
+                        dst_y_raw, dst_c_raw, slot);
             }
             g_free(dec.y);
             g_free(dec.cb);
@@ -1438,6 +1492,8 @@ static bool pvc02v_playback_render_plane(PVC02VState *s, uint32_t *dst_xrgb,
         s->pb_decoded_valid = false;
         s->pb_active_y_addr = 0;
         s->pb_active_mute = 0;
+        s->pb_pending_slot[0] = -1;
+        s->pb_pending_slot[1] = -1;
         for (int i = 0; i < PVC02V_PB_SLOTS; i++) {
             s->pb_slot_valid[i] = false;
             s->pb_slot_y_addr[i] = 0;
@@ -1503,28 +1559,22 @@ static bool pvc02v_playback_render_plane(PVC02VState *s, uint32_t *dst_xrgb,
                 }
             }
             if (matched < 0) {
-                uint32_t oldest_seq = UINT32_MAX;
-                for (int i = 0; i < PVC02V_PB_SLOTS; i++) {
-                    if (s->pb_slot_valid[i] && s->pb_slot_y_addr[i] == 0 &&
-                        s->pb_slot_seq[i] < oldest_seq) {
-                        oldest_seq = s->pb_slot_seq[i];
-                        matched = i;
-                    }
-                }
-                if (matched >= 0) {
-                    s->pb_slot_y_addr[matched] = cur_y;
-                }
-            }
-            if (matched < 0 && s->pb_decoded_valid) {
+                /* Fallback for non-inline-pipe decodes (e.g. Playback zoom
+                 * where dst_y_raw != 0xB0000000 leaves pb_slot_y_addr == 0):
+                 * pick the newest unbound non-pending slot without stealing
+                 * any slot already bound to another DDR buffer. */
                 uint32_t newest_seq = 0;
                 for (int i = 0; i < PVC02V_PB_SLOTS; i++) {
-                    if (s->pb_slot_valid[i] && s->pb_slot_seq[i] >= newest_seq) {
+                    if (s->pb_slot_valid[i] && s->pb_slot_y_addr[i] == 0 &&
+                        i != s->pb_pending_slot[0] &&
+                        i != s->pb_pending_slot[1] &&
+                        s->pb_slot_seq[i] >= newest_seq) {
                         newest_seq = s->pb_slot_seq[i];
                         matched = i;
                     }
                 }
                 if (matched >= 0) {
-                    s->pb_slot_y_addr[matched] = cur_y;
+                    pvc02v_pb_bind_slot_y(s, matched, cur_y);
                 }
             }
         }
@@ -1532,6 +1582,16 @@ static bool pvc02v_playback_render_plane(PVC02VState *s, uint32_t *dst_xrgb,
             s->pb_active_y_addr = cur_y;
             memcpy(dst_xrgb, s->pb_slot_fb[matched], npix * sizeof(uint32_t));
             return true;
+        }
+        if (s->pb_active_y_addr != 0) {
+            for (int i = 0; i < PVC02V_PB_SLOTS; i++) {
+                if (s->pb_slot_valid[i] &&
+                    s->pb_slot_y_addr[i] == s->pb_active_y_addr &&
+                    s->pb_slot_fb[i]) {
+                    memcpy(dst_xrgb, s->pb_slot_fb[i], npix * sizeof(uint32_t));
+                    return true;
+                }
+            }
         }
         if (cur_y == 0 && s->pb_decoded_valid && s->pb_pipe_fb) {
             memcpy(dst_xrgb, s->pb_pipe_fb, npix * sizeof(uint32_t));

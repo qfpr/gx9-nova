@@ -555,12 +555,13 @@ typedef struct PVC02VState {
     uint32_t *pb_fb;
     uint32_t *pb_pipe_fb;
     bool pb_decoded_valid;
-#define PVC02V_PB_SLOTS 4
+#define PVC02V_PB_SLOTS 8
     uint32_t *pb_slot_fb[PVC02V_PB_SLOTS];
     uint32_t pb_slot_y_addr[PVC02V_PB_SLOTS];
     uint32_t pb_slot_seq[PVC02V_PB_SLOTS];
     bool pb_slot_valid[PVC02V_PB_SLOTS];
     uint32_t pb_slot_seq_next;
+    int pb_pending_slot[2];
     uint32_t pb_active_y_addr;
     uint8_t pb_active_mute;
     MemoryRegion imgproc_mr;
