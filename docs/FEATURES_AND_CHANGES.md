@@ -35,6 +35,7 @@ This document lists **every menu item currently present in `gx9-nova` (all 7 tab
 |---|---|---|
 | **Remove 29:59 limit** | Toggle | Patches the GX9 V1.5 recording limit check (`0x0400EA88`) in RAM. |
 | **4K bitrate (experimental)** | Choice | Raises 4K encoder bitrate target (`Camera 100M / 125M / 150M / 200M`; requires V60+ card; resets to Camera on boot). |
+| **FHD 60p 码率 (FHD 60p bitrate)** ★ | Choice | **GX9 Exclusive**: Unlocks MP4 FHD 60p/50p encoder bitrate (`Camera 28M / 42M / 50M / 56M`) strictly inside H.264 Level 4.2 (`0x043601E8` / `0x0436025C`). |
 | **片门全开 (Open Gate)** ★ | Choice | **GX9 Exclusive**: `Off / 4:3 30p` (`3328×2496` 100 Mbps MP4 + AAC via minimal 9-site native Mode-4 pipeline in MP4 4K 30p). **⚠️ Note: In `MP4 4K 30P`, standby Live View uses the `3568×2676` (`1.45×`) 4:3 video crop while still JPEGs shoot full `5184×3888` (`1.0×`); turn Off for everyday still photography.** |
 | **4K 24p** | Choice | Simplified to `关闭 / 真 24.00p` (exact 24.000 Hz sensor retiming + MP4 timescale denominator `1001 → 1000`). |
 | **V-Log 监看还原 (V-Log View Assist)** ★ | Toggle | **GX9 Exclusive**: Displays Panasonic V-709 monitoring curve on Live View while recording pure V-Log L. |
@@ -45,6 +46,7 @@ This document lists **every menu item currently present in `gx9-nova` (all 7 tab
 |---|---|---|
 | **Exposure comp. in M** | Toggle | Enables native exposure compensation dial in `M` mode (ideal with Auto ISO). |
 | **高光保护 (ETTR Highlight Protect)** ★ | Choice | **GX9 Exclusive**: Reads Venus 128-bin hardware histogram (`0x7C056800`) and dynamically biases AE (`-0.7 / -1.0 / -1.3 EV`) to preserve highlights. |
+| **定时与 B 门 (Bulb & interval)** ★ | Submenu | **GX9 Exclusive**: Cable-free Bulb countdown timer (`10s–5m`) & intervalometer (`3s–60s`, `5–100 / Unlimited`, `2s / 5s / 10s` start delay) with live HUD countdown and instant `Fn2` abort. |
 | **Auto-ISO min / max / min shutter** | Submenu | Custom Auto-ISO floor, ceiling, and minimum shutter speed limits. |
 | **Exposure offset (Multi / Centre / Spot)** | Submenu | Per-metering-mode `±1 EV` calibration offset via AE packer hook (`0x04225C1E`). |
 
@@ -64,7 +66,7 @@ This document lists **every menu item currently present in `gx9-nova` (all 7 tab
 ### 5. Interface (`界面`)
 | Menu Item | Type | Description |
 |---|---|---|
-| **Language** | Choice | Simplified to **`简体中文` / `English`** (keeps CJK glyph store resident in both modes so all 19 GX9-exclusive labels never render `?`). |
+| **Language** | Choice | Simplified to **`简体中文` / `English`** (keeps CJK glyph store resident in both modes so all 21 GX9-exclusive labels never render `?`). |
 | **Accent colour** | Choice | `Lumix yellow / Leica red / Teal / Mono`. |
 | **Open NOVA with** | Choice | `Hold MENU / Hold DISP. / Hold Fn1` (short press keeps normal camera function). |
 | **Status chip in live view** | Toggle | Shows compact active look / LUT chip at top center in Live View. |

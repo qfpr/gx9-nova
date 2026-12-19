@@ -43,12 +43,13 @@ Legend: `✅ Implemented` | `🟡 In Progress` | `⬜ Planned` | `⏸️ Deferre
 | 1 | **Exact Battery Percentage + Live Voltage** | ✅ Done | 10-bit ADC (`0x7F030014`, calibrated 10.8V 1:3.6 divider) + 4-sample EMA + 8-point 2S Li-ion curve: shown in NOVA top bar, `Overlays → Battery readout`, and `About → Battery` |
 | 2 | **Retro Film Date Imprint (Glowing Orange-Red)** | ⚪ Removed | Removed to keep stock still-capture ISP→JPEG pipeline completely untouched |
 | 3 | **Manual Vintage Lens IBIS Focal Length Quick Presets** | ⬜ Planned | Locate GX9 5-axis IBIS manual focal-length RAM/EEPROM variable |
-| 4 | **Cable-Free Bulb Countdown Timer (10s–5m) & Intervalometer** | ⬜ Planned | Wire `p_key_inject()` shutter hold + large HUD countdown |
+| 4 | **Cable-Free Bulb Countdown Timer (10s–5m) & Intervalometer** | ✅ Done | `Exposure → Bulb & interval`; virtual shutter hold (`10s–5m`), intervalometer (`3s–60s`, `5–100 / Unlimited`), live `MM:SS` HUD countdown, instant `Fn2` abort |
 | 5 | **One-Tap Live AWB Lock** | ✅ Done | `Looks → Lock AWB`; latches live 4-ch WB gains `[B, Gb, Gr, R]` inside `gx9_ip_push_hook` prior to `feat_ip_edit` (stacks cleanly with film WB shift) |
 | 6 | **Highlight-Weighted Metering (ETTR)** | ✅ Done | Reads Venus 128-bin HW histogram (`0x7C056800`) → `gx9_ae_pack_hook` (`0x04225C1E`) |
 | 7 | **B&W Optical Colour Filters (Yellow / Orange / Red / Green)** | ✅ Done | `Looks → B&W colour filter`; hardware-accelerated inside Venus 9×9×9 3D LUT via YCbCr→RGB filter weights + film S-curve (Live View, JPEG & video) |
 | 8 | **Live-View Smoked-Glass Quick Film/LUT Floating Card** | ✅ Done | Hold `AF/AE LOCK` (`G` in QEMU) for tear-free double-buffered card (`DISP.`/`Fn1`/touch tab switch, strict 3-way mutual exclusion, dials/touch slider) |
 | 9 | **Minimal Native Level Gauge & Compact Half-Height Histogram** | ✅ Done | `Overlays → Clean level gauge / Compact histogram`; FNV-1a verified `postboot1` halfword patches, 100% reversible |
+| 10 | **MP4 FHD 60p/50p Bitrate Unlock (`42M / 50M / 56M`)** | ✅ Done | `Video → FHD 60p bitrate`; patches `0x043601E8` / `0x0436025C` strictly inside H.264 Level 4.2 (`cls=1`), zero dropped frames |
 
 ---
 

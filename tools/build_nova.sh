@@ -170,6 +170,9 @@ extern int gx9_organic_iq, gx9_split_hi, gx9_split_sh, gx9_split_str, gx9_vlog_a
 extern int gx9_recipe_idx, gx9_comp_guide, gx9_grain_iso_atten, gx9_shutter_flash, gx9_ab_mode, gx9_screen_lock, gx9_boot_mode, gx9_batt_hud;
 extern int gx9_bw_filter, gx9_awb_lock;
 extern int gx9_quick_card, gx9_clean_level, gx9_compact_hist;
+extern int gx9_brfhd, gx9_timer_mode, gx9_timer_bulb, gx9_timer_intv, gx9_timer_shots, gx9_timer_delay;
+extern void gx9_timer_start_act(void);
+extern const char *gx9_timer_info_text(void);
 extern void gx9_ext_changed(void);
 extern void gx9_ext_reset_all(void);
 extern void gx9_awb_lock_changed(void);
@@ -188,6 +191,8 @@ static const char *inf_gx9_recipe(item *it) { (void)it; return gx9_recipe_name()
 static const char *inf_gx9_batt(item *it) { (void)it; return gx9_batt_text(1, 1); }
 static void gx9_boot_save_act(item *it) { (void)it; gx9_boot_save_default(); }
 static void gx9_boot_rest_act(item *it) { (void)it; gx9_boot_restore_default(1); }
+static void gx9_timer_start_ui(item *it) { (void)it; gx9_timer_start_act(); }
+static const char *inf_gx9_timer(item *it) { (void)it; return gx9_timer_info_text(); }
 static const char *const GX9_ORG[] = {"关闭", "轻度", "电影", "无降噪"};
 static const char *const GX9_JHQ[] = {"关闭", "精细 95%", "极高 98%"};
 static const char *const GX9_HL[]  = {"关闭", "轻度", "标准", "强"};
@@ -201,6 +206,21 @@ static const char *const GX9_BOOTM[] = {"自动恢复上次", "固定开机默�
 static const char *const GX9_LANGS[] = {"简体中文", "English"};
 static const char *const GX9_BHUD[] = {"关闭", "电量 %", "电量 % + 电压"};
 static const char *const GX9_BWF[]  = {"关闭", "黄滤镜", "橙滤镜", "红滤镜", "绿滤镜"};
+static const char *const GX9_BRFHD[] = {"相机 28M", "42M", "50M", "56M"};
+static const char *const GX9_TMR_MODE[]  = {"关闭", "B门倒计时", "间隔拍摄"};
+static const char *const GX9_TMR_BULB[]  = {"10s", "20s", "30s", "45s", "60s", "90s", "2m", "3m", "5m"};
+static const char *const GX9_TMR_INTV[]  = {"3s", "5s", "10s", "15s", "30s", "60s"};
+static const char *const GX9_TMR_SHOTS[] = {"5 张", "10 张", "20 张", "30 张", "60 张", "100 张", "无限"};
+static const char *const GX9_TMR_DELAY[] = {"2s", "5s", "10s"};
+static item it_gx9_timer[] = {
+ {"立即开始 / 停止", IT_ACTION, FL_NEW, IC_TIMER, 0, 0,0, 0,0,0,0, gx9_timer_start_ui, 0, "关闭菜单并开始倒计时，按 Fn2 停止", 0},
+ {"定时模式", IT_CHOICE, FL_NEW, IC_TIMER, &gx9_timer_mode, GX9_TMR_MODE, N(GX9_TMR_MODE), 0,0,0,0, gx9_ext_ui_changed, 0, "B 门倒计时需先切至 M 档并将快门调至 B；间隔拍摄支持延时摄影", 0},
+ {"B 门时长", IT_CHOICE, FL_NEW, IC_SHUTTER_SPEED, &gx9_timer_bulb, GX9_TMR_BULB, N(GX9_TMR_BULB), 0,0,0,0, gx9_ext_ui_changed, 0, "免快门线长曝光时长（10 秒至 5 分钟），到点自动松开快门", 0},
+ {"拍摄间隔", IT_CHOICE, FL_NEW, IC_TIMER, &gx9_timer_intv, GX9_TMR_INTV, N(GX9_TMR_INTV), 0,0,0,0, gx9_ext_ui_changed, 0, "间隔拍摄相邻两张照片之间的等待时间", 0},
+ {"拍摄张数", IT_CHOICE, FL_NEW, IC_PHOTO_CAMERA, &gx9_timer_shots, GX9_TMR_SHOTS, N(GX9_TMR_SHOTS), 0,0,0,0, gx9_ext_ui_changed, 0, "间隔拍摄总张数（选无限则持续拍摄直到按 Fn2 停止）", 0},
+ {"开始前延时", IT_CHOICE, FL_NEW, IC_TIMER, &gx9_timer_delay, GX9_TMR_DELAY, N(GX9_TMR_DELAY), 0,0,0,0, gx9_ext_ui_changed, 0, "开始前预留防手震等待时间", 0},
+};
+static const page pg_gx9_timer = {"定时与 B 门", IC_TIMER, it_gx9_timer, N(it_gx9_timer), 0};
 static item it_gx9_split[] = {
  {"高光色调", IT_CHOICE, FL_NEW, IC_GRADIENT, &gx9_split_hi, GX9_TINT, N(GX9_TINT), 0,0,0,0, gx9_ext_ui_changed, 0, "3D LUT 高光与阴影分离色调", 0},
  {"阴影色调", IT_CHOICE, FL_NEW, IC_GRADIENT, &gx9_split_sh, GX9_TINT, N(GX9_TINT), 0,0,0,0, gx9_ext_ui_changed, 0, "3D LUT 高光与阴影分离色调", 0},
@@ -338,10 +358,19 @@ idx = s.index("\n", s.index(anchor_c24)) + 1
 vlog_row = ' {"V-Log \\xe7\\x9b\\x91\\xe7\\x9c\\x8b\\xe8\\xbf\\x98\\xe5\\x8e\\x9f", IT_TOGGLE, FL_NEW, IC_MONITOR, &gx9_vlog_assist, 0,0, 0,0,0,0, gx9_ext_ui_changed, 0, "\\xe4\\xbd\\xbf\\xe7\\x94\\xa8 V-Log L \\xe6\\x97\\xb6\\xe5\\xb1\\x8f\\xe5\\xb9\\x95\\xe6\\x98\\xbe\\xe7\\xa4\\xba 709 \\xe8\\xbf\\x98\\xe5\\x8e\\x9f\\xe9\\xa2\\x84\\xe8\\xa7\\x88\\xef\\xbc\\x8c\\xe5\\xbd\\x95\\xe5\\x88\\xb6\\xe4\\xbb\\x8d\\xe4\\xbf\\x9d\\xe6\\x8c\\x81\\xe7\\x81\\xb0\\xe7\\x89\\x87", 0},\n'
 s = s[:idx] + vlog_row + s[idx:]
 
+anchor_br4k = '{"4K bitrate (experimental)",'
+assert anchor_br4k in s
+idx = s.index("\n", s.index(anchor_br4k)) + 1
+brfhd_row = ' {"FHD 60p 码率", IT_CHOICE, FL_NEW, IC_SPEED, &gx9_brfhd, GX9_BRFHD, N(GX9_BRFHD), 0,0,0,0, gx9_ext_ui_changed, 0, "解锁 MP4 FHD 60p/50p 满血码率（Level 4.2 硬件安全上限内，不掉帧）", 0},\n'
+s = s[:idx] + brfhd_row + s[idx:]
+
 anchor_ecm = '{"Exposure comp. in M",'
 assert anchor_ecm in s
 idx = s.index("\n", s.index(anchor_ecm)) + 1
-hl_row = ' {"\\xe9\\xab\\x98\\xe5\\x85\\x89\\xe4\\xbf\\x9d\\xe6\\x8a\\xa4", IT_CHOICE, FL_NEW, IC_EXPOSURE, &gx9_hl_protect, GX9_HL, N(GX9_HL), 0,0,0,0, gx9_ext_ui_changed, 0, "\\xe5\\xae\\x9e\\xe6\\x97\\xb6\\xe7\\x9b\\x91\\xe6\\xb5\\x8b\\xe9\\xab\\x98\\xe5\\x85\\x89\\xe8\\xbf\\x87\\xe6\\x9b\\x9d\\xe5\\xb9\\xb6\\xe8\\x87\\xaa\\xe5\\x8a\\xa8\\xe5\\xbe\\xae\\xe9\\x99\\x8d\\xe6\\x9b\\x9d\\xe5\\x85\\x89\\xe8\\xa1\\xa5\\xe5\\x81\\xbf\\xef\\xbc\\x8c\\xe4\\xbf\\x9d\\xe6\\x8a\\xa4\\xe9\\xab\\x98\\xe5\\x85\\x89\\xe7\\xbb\\x86\\xe8\\x8a\\x82", 0},\n'
+hl_row = (
+    ' {"\\xe9\\xab\\x98\\xe5\\x85\\x89\\xe4\\xbf\\x9d\\xe6\\x8a\\xa4", IT_CHOICE, FL_NEW, IC_EXPOSURE, &gx9_hl_protect, GX9_HL, N(GX9_HL), 0,0,0,0, gx9_ext_ui_changed, 0, "\\xe5\\xae\\x9e\\xe6\\x97\\xb6\\xe7\\x9b\\x91\\xe6\\xb5\\x8b\\xe9\\xab\\x98\\xe5\\x85\\x89\\xe8\\xbf\\x87\\xe6\\x9b\\x9d\\xe5\\xb9\\xb6\\xe8\\x87\\xaa\\xe5\\x8a\\xa8\\xe5\\xbe\\xae\\xe9\\x99\\x8d\\xe6\\x9b\\x9d\\xe5\\x85\\x89\\xe8\\xa1\\xa5\\xe5\\x81\\xbf\\xef\\xbc\\x8c\\xe4\\xbf\\x9d\\xe6\\x8a\\xa4\\xe9\\xab\\x98\\xe5\\x85\\x89\\xe7\\xbb\\x86\\xe8\\x8a\\x82", 0},\n'
+    ' {"定时与 B 门", IT_SUB, FL_NEW, IC_TIMER, 0, 0,0, 0,0,0,0, 0, &pg_gx9_timer, "免快门线 B 门长曝倒计时（10s~5m）与专业间隔拍摄", inf_gx9_timer},\n'
+)
 s = s[:idx] + hl_row + s[idx:]
 
 s = s.replace("feat_reset_all(); theme_changed(0);", "{ extern void gx9_ext_reset_all(void); feat_reset_all(); gx9_ext_reset_all(); } theme_changed(0);", 1)
@@ -376,7 +405,7 @@ PYEOF
     clang "${NFLAGS[@]}" -c "$OBJ/ui_gx9.c" -o "$obj" &
   elif [ "$base" = "cn_hooks" ]; then
     wait
-    python3 - <<'PYEOF' "$src" "$OBJ/cn_hooks_gx9.c" "$OUT/NOVAZH.BIN" "$OBJ/pages_gx9.c" "$OBJ/feat_gx9.c" "$HERE/nova/gx9_plat.c" "$HERE/nova/gx9_float_card.inc" "$HERE/nova/gx9_osd_clean.inc"
+    python3 - <<'PYEOF' "$src" "$OBJ/cn_hooks_gx9.c" "$OUT/NOVAZH.BIN" "$OBJ/pages_gx9.c" "$OBJ/feat_gx9.c" "$HERE/nova/gx9_plat.c" "$HERE/nova/gx9_float_card.inc" "$HERE/nova/gx9_osd_clean.inc" "$HERE/nova/gx9_timer.inc"
 import codecs, os, re, struct, sys
 from PIL import ImageFont, Image, ImageDraw
 
@@ -590,6 +619,32 @@ zh2en = {
     "实时 LUT": "Live LUT",
     "无 SD 卡 LUT": "No SD LUTs",
     "DISP/Fn1 切页  左右 强度  Fn2 退出": "DISP/Fn1 Tab  L/R Str  Fn2 Exit",
+    "FHD 60p 码率": "FHD 60p bitrate",
+    "相机 28M": "Camera 28M",
+    "解锁 MP4 FHD 60p/50p 满血码率（Level 4.2 硬件安全上限内，不掉帧）": "Unlock MP4 FHD 60p/50p bitrate up to 56M (within Level 4.2 ceiling)",
+    "定时与 B 门": "Bulb & interval",
+    "免快门线 B 门长曝倒计时（10s~5m）与专业间隔拍摄": "Cable-free Bulb countdown timer (10s-5m) and intervalometer",
+    "立即开始 / 停止": "Start / Stop now",
+    "关闭菜单并开始倒计时，按 Fn2 停止": "Start countdown now; press Fn2 to stop",
+    "定时模式": "Timer mode",
+    "B门倒计时": "Bulb timer",
+    "间隔拍摄": "Intervalometer",
+    "B 门倒计时需先切至 M 档并将快门调至 B；间隔拍摄支持延时摄影": "Set M mode + B shutter for Bulb timer; use Intervalometer for timelapses",
+    "B 门时长": "Bulb duration",
+    "免快门线长曝光时长（10 秒至 5 分钟），到点自动松开快门": "Cable-free long exposure duration (10s to 5m); releases shutter automatically",
+    "拍摄间隔": "Interval",
+    "间隔拍摄相邻两张照片之间的等待时间": "Wait time between consecutive intervalometer shots",
+    "拍摄张数": "Shot count",
+    "5 张": "5 shots",
+    "10 张": "10 shots",
+    "20 张": "20 shots",
+    "30 张": "30 shots",
+    "60 张": "60 shots",
+    "100 张": "100 shots",
+    "无限": "Unlimited",
+    "间隔拍摄总张数（选无限则持续拍摄直到按 Fn2 停止）": "Total shots for intervalometer (Unlimited runs until Fn2 is pressed)",
+    "开始前延时": "Start delay",
+    "开始前预留防手震等待时间": "Anti-shake delay before the first shutter trigger",
 }
 def _fnv(b):
     h = 0x811c9dc5
@@ -679,7 +734,7 @@ print("  [Safety Gate] Verified 0 GX80 hardcoded function pointers in GX9LDR.BIN
 ' "$OUT/GX9LDR.BIN"
 
 # Glyph Safety Gate: fail build if any injected CJK char is missing from NOVAZH.BIN (+ resident glyphs)
-python3 - <<'PYEOF' "$OUT/NOVAZH.BIN" "$OBJ/cn_hooks_gx9.c" "$OBJ/pages_gx9.c" "$OBJ/feat_gx9.c" "$HERE/nova/gx9_plat.c" "$HERE/nova/gx9_float_card.inc" "$HERE/nova/gx9_osd_clean.inc"
+python3 - <<'PYEOF' "$OUT/NOVAZH.BIN" "$OBJ/cn_hooks_gx9.c" "$OBJ/pages_gx9.c" "$OBJ/feat_gx9.c" "$HERE/nova/gx9_plat.c" "$HERE/nova/gx9_float_card.inc" "$HERE/nova/gx9_osd_clean.inc" "$HERE/nova/gx9_timer.inc"
 import codecs, re, struct, sys
 
 zh = open(sys.argv[1], "rb").read()

@@ -126,7 +126,7 @@
 - **Exposure Tools**: Exposure Compensation in `M` mode (with Auto ISO), Auto-ISO min/max limits & minimum shutter speed, per-metering Exposure Offset (`±1 EV`)
 - **Overlays & Interface**: Cinema & social Frame Guides (`2.39:1` through `9:16` + `3:4`), outside dimming, Safe Area, Red Night Mode (LCD & EVF AVIO matrix), native capacitive touchscreen interception, real hardware shutter count (`0x03EB5A04`), Simplified Chinese & English UI
 
-### GX9-Exclusive Additions (19 Features in `gx9-nova`)
+### GX9-Exclusive Additions (21 Features in `gx9-nova`)
 1. **Open Gate 4:3 30p Video (`3328×2496` 100 Mbps MP4 + AAC)**: Minimal 9-site native Mode-4 pipeline (`Approach A`); activates automatically in MP4 4K 30p and restores cleanly when switching to 4K 24p or 4K Photo (**⚠️ Turn this Off for everyday still photography — see the Important Note below**).
 2. **V-Log L View Assist**: Displays a Panasonic V-709 monitoring curve on Live View while recording pure flat V-Log L.
 3. **Organic IQ**: Proportionally attenuates all 8 Venus Engine edge-sharpening bands + NR (`Light 50%` / `Cinema 20%` / `Zero Sharpening & NR Off`) to eliminate digital halos.
@@ -146,6 +146,8 @@
 17. **One-Click Live AWB Lock (`Looks → Lock AWB`)**: Latches the camera's live 4-channel white balance gains `[B, Gb, Gr, R]` before NOVA's film WB shift to prevent colour drift across bursts.
 18. **Live-View Smoked-Glass Quick Film/LUT Floating Card (Hold `AF/AE LOCK`, or hold `G` in QEMU)**: Long-press `AF/AE LOCK` (~0.4s) in plain Live View to open a tear-free, ping-pong double-buffered smoked-glass switcher on the left without leaving Live View (short-press replays native `AF/AE LOCK`). Switch tabs between **Recipes / Films / Live LUT** via **`DISP.`**, **`Fn1`**, or **direct touch** (strict 3-way mutual exclusion automatically resets the other two modes to `Off` when any preset is chosen), and adjust items/strength (`±10%`) via D-pad, Front/Rear dials, or touch slider, with `AF/AE LOCK` Before/After bypass and instant half-shutter dismissal.
 19. **Minimal Native Level Gauge & Half-Height Native Histogram (`Overlays → Clean level gauge / Compact histogram`)**: Full-function FNV-1a signature-verified `postboot1` halfword RAM patches that remove the black background boxes behind the native level gauge and shrink the native live histogram to half height (100% reversible).
+20. **MP4 FHD 60p/50p Bitrate Unlock (`Video → FHD 60p bitrate`: `Camera 28M / 42M / 50M / 56M`)**: Doubles stock 28 Mbps FHD 60p/50p bitrate up to **56 Mbps** by patching verified MP4 FHD 60p/50p encoder table entries (`0x043601E8` / `0x0436025C`) strictly inside H.264 Level 4.2 (`62.5 Mbps` cap, `cls = 1`) — zero dropped frames and dramatically cleaner slow-motion detail.
+21. **Cable-Free Bulb Exposure Timer (`10s–5m`) & Intervalometer (`Exposure → Bulb & interval`)**: Software-driven virtual shutter hold (`10s / 20s / 30s / 45s / 60s / 90s / 2m / 3m / 5m`) and configurable intervalometer (`3s–60s` interval, `5–100 / Unlimited` shots, `2s / 5s / 10s` anti-shake delay) with live `MM:SS` countdown pill in Live View and instant `Fn2` abort.
 
 > [!WARNING]
 > **⚠️ Important Note: Open Gate 4:3 30p & Still-Photo Live View Field of View**
