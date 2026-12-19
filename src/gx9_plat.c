@@ -817,8 +817,11 @@ void p_log(const char *s) { (void)s; }
 void p_key_inject(u32 m) { (void)m; }
 void p_block_flip(int on) { (void)on; }
 
+static volatile uint8_t g_custom_lut_clear = 0;
+
 int p_ip_hook(int on)
 {
+    if (g_isp_hook_enabled && !on) g_custom_lut_clear = 16u;
     g_isp_hook_enabled = on ? 1 : 0;
     publish_isp_mbox(g_isp_hook_enabled);
     return 1; /* Always report hook installed so feat.c keeps live color active! */
@@ -1793,6 +1796,7 @@ void feat_apply_video(void)
     gx9_og_poll();
     gx9_vq_poll();
     gx9_br4k_poll();
+    gx9_brfhd_poll();
 }
 
 /* Real-HW GX9 AF Point Scope / MF Assist magnification (verified @ 0x06350876 from 0x041E2A7E) */
@@ -2219,10 +2223,10 @@ static void update_closed_hud(int force)
     chip_txt[0] = '\0';
     int chip_kind = 0;
     if (gx9_screen_lock) {
-        strcpy(chip_txt, "\xe5\xb7\xb2\xe9\x94\x81\xe5\xb1\x8f\xef\xbc\x9a\xe9\x95\xbf\xe6\x8c\x89\xe8\x8f\x9c\xe5\x8d\x95\xe9\x94\xae\xe8\xa7\xa3\xe9\x94\x81"); /* 已锁屏：长按菜单键解锁 */
+        strcpy(chip_txt, tr("\xe5\xb7\xb2\xe9\x94\x81\xe5\xb1\x8f\xef\xbc\x9a\xe9\x95\xbf\xe6\x8c\x89\xe8\x8f\x9c\xe5\x8d\x95\xe9\x94\xae\xe8\xa7\xa3\xe9\x94\x81")); /* 已锁屏：长按菜单键解锁 */
         chip_kind = 3;
     } else if (g_ab_bypass) {
-        strcpy(chip_txt, "\xe5\x8e\x9f\xe5\x9b\xbe\xe5\xaf\xb9\xe6\xaf\x94\xe4\xb8\xad"); /* 原图对比中 */
+        strcpy(chip_txt, tr("\xe5\x8e\x9f\xe5\x9b\xbe\xe5\xaf\xb9\xe6\xaf\x94\xe4\xb8\xad")); /* 原图对比中 */
         chip_kind = 3;
     } else {
         chip_kind = feat_chip_text(chip_txt);
@@ -2592,7 +2596,6 @@ static u16      g_mix_packed[LUT3D_PACKED_U16];
 static uint32_t g_mix_hash = 0;
 static uint32_t g_mix_serial = 0x584D0001u;
 static volatile uint8_t g_mix_ready = 0;
-static volatile uint8_t g_custom_lut_clear = 0;
 
 /* ---- GX9 Exclusive Imaging Extensions (persisted in A:\GX9EXT.CFG) ---- */
 int gx9_organic_iq      = 0;   /* 0=Off, 1=Light(50%,NR1), 2=Cinema(20%,NR0), 3=Ultra-Soft(0%,NR0) */
@@ -2620,9 +2623,9 @@ void gx9_awb_lock_changed(void)
 {
     g_awb_latched = 0;
     if (gx9_awb_lock) {
-        menu_toast("\xe5\xb7\xb2\xe9\x94\x81\xe5\xae\x9a\xe5\xbd\x93\xe5\x89\x8d\xe7\x99\xbd\xe5\xb9\xb3\xe8\xa1\xa1\xe8\x89\xb2\xe6\xb8\xa9", 1600); /* 已锁定当前白平衡色温 */
+        menu_toast(tr("\xe5\xb7\xb2\xe9\x94\x81\xe5\xae\x9a\xe5\xbd\x93\xe5\x89\x8d\xe7\x99\xbd\xe5\xb9\xb3\xe8\xa1\xa1\xe8\x89\xb2\xe6\xb8\xa9"), 1600); /* 已锁定当前白平衡色温 */
     } else {
-        menu_toast("\xe5\xb7\xb2\xe8\xa7\xa3\xe9\x99\xa4\xe7\x99\xbd\xe5\xb9\xb3\xe8\xa1\xa1\xe8\x89\xb2\xe6\xb8\xa9\xe9\x94\x81\xe5\xae\x9a", 1600); /* 已解除白平衡色温锁定 */
+        menu_toast(tr("\xe5\xb7\xb2\xe8\xa7\xa3\xe9\x99\xa4\xe7\x99\xbd\xe5\xb9\xb3\xe8\xa1\xa1\xe8\x89\xb2\xe6\xb8\xa9\xe9\x94\x81\xe5\xae\x9a"), 1600); /* 已解除白平衡色温锁定 */
     }
 }
 
@@ -2669,7 +2672,7 @@ typedef struct {
 typedef struct {
     uint32_t          magic;
     uint8_t           valid[2];
-    uint8_t           pad[2];
+    uint8_t           bw_filter[2];
     gx9_recipe_data_t slot[2];
 } gx9_rcp_file_t;
 #define GX9_RCP_MAGIC 0x50435239u /* "9RCP" */
@@ -2928,11 +2931,13 @@ void gx9_on_lut_selected(void)
     gx9_reset_recipe_overrides(!g_gx9_live_switch);
 }
 
-static void gx9_apply_recipe_struct_ex(const gx9_recipe_data_t *r, int apply_jhq, int do_save)
+static void gx9_apply_recipe_struct_ex(const gx9_recipe_data_t *r, int bw_flt, int apply_jhq, int do_save)
 {
+    extern int n_luts;
     if (cfg.lut != 0) feat_lut_select(0);
     cfg.look          = (r->look >= 0 && r->look <= look_count()) ? r->look : 0;
-    cfg.lut           = 0; /* Recipes and Live LUT are mutually exclusive */
+    cfg.lut           = (cfg.look == 0 && r->lut > 0 && r->lut <= n_luts) ? r->lut : 0;
+    cfg.film_var      = 0;
     cfg.look_strength = r->look_strength;
     cfg.look_sat      = r->look_sat;
     cfg.look_colour   = r->look_colour;
@@ -2953,6 +2958,7 @@ static void gx9_apply_recipe_struct_ex(const gx9_recipe_data_t *r, int apply_jhq
     film_wb_on     = r->film_wb_on ? 1 : 0;
     wb_shift_ab    = r->wb_ab;
     wb_shift_gm    = r->wb_gm;
+    gx9_bw_filter  = (bw_flt >= 0 && bw_flt <= 4) ? bw_flt : 0;
     gx9_organic_iq = r->organic_iq;
     gx9_split_hi   = r->split_hi;
     gx9_split_sh   = r->split_sh;
@@ -2976,9 +2982,9 @@ static void gx9_apply_recipe_struct_ex(const gx9_recipe_data_t *r, int apply_jhq
     }
 }
 
-static void gx9_apply_recipe_struct(const gx9_recipe_data_t *r, int apply_jhq)
+static void gx9_apply_recipe_struct(const gx9_recipe_data_t *r, int bw_flt, int apply_jhq)
 {
-    gx9_apply_recipe_struct_ex(r, apply_jhq, 1);
+    gx9_apply_recipe_struct_ex(r, bw_flt, apply_jhq, 1);
 }
 
 const char *gx9_recipe_name(void)
@@ -2995,7 +3001,7 @@ const char *gx9_recipe_name(void)
         "\xe8\x87\xaa\xe5\xae\x9a\xe4\xb9\x89 2",                       /* 自定义 2 */
     };
     int idx = (gx9_recipe_idx >= 0 && gx9_recipe_idx <= 8) ? gx9_recipe_idx : 0;
-    return names[idx];
+    return tr(names[idx]);
 }
 
 #include "gx9_osd_clean.inc"
@@ -3010,20 +3016,19 @@ void gx9_recipe_apply_live(void)
     };
     if (gx9_recipe_idx <= 0) {
         gx9_recipe_idx = 0;
-        gx9_bw_filter  = 0;
-        gx9_apply_recipe_struct_ex(&neutral, 0, 0);
+        gx9_apply_recipe_struct_ex(&neutral, 0, 0, 0);
         return;
     }
     if (gx9_recipe_idx <= 6) {
-        gx9_apply_recipe_struct_ex(&g_recipe_presets[gx9_recipe_idx - 1], 0, 0);
+        gx9_apply_recipe_struct_ex(&g_recipe_presets[gx9_recipe_idx - 1], 0, 0, 0);
         return;
     }
     int slot = gx9_recipe_idx - 7;
     if (slot < 0 || slot > 1 || g_rcp_file.magic != GX9_RCP_MAGIC || !g_rcp_file.valid[slot]) {
-        gx9_apply_recipe_struct_ex(&neutral, 0, 0);
+        gx9_apply_recipe_struct_ex(&neutral, 0, 0, 0);
         return;
     }
-    gx9_apply_recipe_struct_ex(&g_rcp_file.slot[slot], 1, 0);
+    gx9_apply_recipe_struct_ex(&g_rcp_file.slot[slot], (int)g_rcp_file.bw_filter[slot], 1, 0);
 }
 
 void gx9_recipe_apply(void)
@@ -3036,25 +3041,24 @@ void gx9_recipe_apply(void)
             0, 0, 0, 0, 0, 0, 40, 0
         };
         gx9_recipe_idx = 0;
-        gx9_bw_filter  = 0;
-        gx9_apply_recipe_struct(&neutral, 0);
-        menu_toast("\xe8\x83\xb6\xe7\x89\x87\xe9\x85\x8d\xe6\x96\xb9\xe5\xb7\xb2\xe5\x85\xb3\xe9\x97\xad", 1600); /* 胶片配方已关闭 */
+        gx9_apply_recipe_struct(&neutral, 0, 0);
+        menu_toast(tr("\xe8\x83\xb6\xe7\x89\x87\xe9\x85\x8d\xe6\x96\xb9\xe5\xb7\xb2\xe5\x85\xb3\xe9\x97\xad"), 1600); /* 胶片配方已关闭 */
         return;
     }
     if (gx9_recipe_idx <= 6) {
-        gx9_apply_recipe_struct(&g_recipe_presets[gx9_recipe_idx - 1], 0);
-        menu_toast("\xe5\xb7\xb2\xe5\x8a\xa0\xe8\xbd\xbd\xe8\x83\xb6\xe7\x89\x87\xe9\x85\x8d\xe6\x96\xb9", 1800); /* 已加载胶片配方 */
+        gx9_apply_recipe_struct(&g_recipe_presets[gx9_recipe_idx - 1], 0, 0);
+        menu_toast(tr("\xe5\xb7\xb2\xe5\x8a\xa0\xe8\xbd\xbd\xe8\x83\xb6\xe7\x89\x87\xe9\x85\x8d\xe6\x96\xb9"), 1800); /* 已加载胶片配方 */
         return;
     }
     int slot = gx9_recipe_idx - 7;
     if (slot < 0 || slot > 1 || g_rcp_file.magic != GX9_RCP_MAGIC || !g_rcp_file.valid[slot]) {
         gx9_recipe_idx = 0;
         gx9_ext_save();
-        menu_toast("\xe8\x87\xaa\xe5\xae\x9a\xe4\xb9\x89\xe9\x85\x8d\xe6\x96\xb9\xe4\xb8\xba\xe7\xa9\xba\xef\xbc\x8c\xe8\xaf\xb7\xe5\x85\x88\xe4\xbf\x9d\xe5\xad\x98", 2000); /* 自定义配方为空，请先保存 */
+        menu_toast(tr("\xe8\x87\xaa\xe5\xae\x9a\xe4\xb9\x89\xe9\x85\x8d\xe6\x96\xb9\xe4\xb8\xba\xe7\xa9\xba\xef\xbc\x8c\xe8\xaf\xb7\xe5\x85\x88\xe4\xbf\x9d\xe5\xad\x98"), 2000); /* 自定义配方为空，请先保存 */
         return;
     }
-    gx9_apply_recipe_struct(&g_rcp_file.slot[slot], 1);
-    menu_toast("\xe5\xb7\xb2\xe5\x8a\xa0\xe8\xbd\xbd\xe8\x83\xb6\xe7\x89\x87\xe9\x85\x8d\xe6\x96\xb9", 1800); /* 已加载胶片配方 */
+    gx9_apply_recipe_struct(&g_rcp_file.slot[slot], (int)g_rcp_file.bw_filter[slot], 1);
+    menu_toast(tr("\xe5\xb7\xb2\xe5\x8a\xa0\xe8\xbd\xbd\xe8\x83\xb6\xe7\x89\x87\xe9\x85\x8d\xe6\x96\xb9"), 1800); /* 已加载胶片配方 */
 }
 
 void gx9_recipe_save_slot(int slot)
@@ -3090,12 +3094,13 @@ void gx9_recipe_save_slot(int slot)
     r->jpeg_hq    = (int8_t)gx9_jpeg_hq;
     g_rcp_file.magic = GX9_RCP_MAGIC;
     g_rcp_file.valid[slot] = 1u;
+    g_rcp_file.bw_filter[slot] = (uint8_t)((gx9_bw_filter >= 0 && gx9_bw_filter <= 4) ? gx9_bw_filter : 0);
     p_file_write("A:\\GX9RCP.BIN", &g_rcp_file, sizeof(g_rcp_file));
     gx9_recipe_idx = 7 + slot;
     gx9_ext_save();
-    menu_toast(slot == 0
+    menu_toast(tr(slot == 0
         ? "\xe5\xb7\xb2\xe4\xbf\x9d\xe5\xad\x98\xe8\x87\xaa\xe5\xae\x9a\xe4\xb9\x89\xe9\x85\x8d\xe6\x96\xb9 1"
-        : "\xe5\xb7\xb2\xe4\xbf\x9d\xe5\xad\x98\xe8\x87\xaa\xe5\xae\x9a\xe4\xb9\x89\xe9\x85\x8d\xe6\x96\xb9 2", 1800);
+        : "\xe5\xb7\xb2\xe4\xbf\x9d\xe5\xad\x98\xe8\x87\xaa\xe5\xae\x9a\xe4\xb9\x89\xe9\x85\x8d\xe6\x96\xb9 2"), 1800);
 }
 
 static void gx9_boot_apply(void)
@@ -3104,7 +3109,9 @@ static void gx9_boot_apply(void)
     feat_apply_rec_limit();
     if (cfg.ecm) feat_apply_ecm();
     if (cfg.sscan) feat_apply_sscan();
-    if ((cfg.open_gate || cfg.c24) && !p_recording()) feat_apply_video();
+    if ((cfg.open_gate || cfg.c24 || cfg.br4k) && !p_recording()) feat_apply_video();
+    gx9_br4k_poll();
+    gx9_brfhd_poll();
     g9_ae_apply(0);
     g9_afscope_apply(0);
     if (cfg.g9_night_lcd || cfg.g9_night_evf) g9_night_apply(0);
@@ -3128,15 +3135,16 @@ void gx9_boot_save_default(void)
     p_file_write("A:\\GX9BOOT.BIN", &snap, sizeof(snap));
     gx9_boot_mode = 1;
     gx9_ext_save();
-    menu_toast("\xe5\xb7\xb2\xe4\xbf\x9d\xe5\xad\x98\xe4\xb8\xba\xe5\xbc\x80\xe6\x9c\xba\xe9\xbb\x98\xe8\xae\xa4\xe7\x8a\xb6\xe6\x80\x81", 1800); /* 已保存为开机默认状态 */
+    menu_toast(tr("\xe5\xb7\xb2\xe4\xbf\x9d\xe5\xad\x98\xe4\xb8\xba\xe5\xbc\x80\xe6\x9c\xba\xe9\xbb\x98\xe8\xae\xa4\xe7\x8a\xb6\xe6\x80\x81"), 1800); /* 已保存为开机默认状态 */
 }
 
 void gx9_boot_restore_default(int show_toast)
 {
     gx9_boot_snap_t snap;
+    memset(&snap, 0, sizeof(snap));
     int n = p_file_read("A:\\GX9BOOT.BIN", &snap, sizeof(snap));
-    if (n != (int)sizeof(snap) || snap.magic != GX9_BOOT_MAGIC) {
-        if (show_toast) menu_toast("\xe5\xb0\x9a\xe6\x9c\xaa\xe4\xbf\x9d\xe5\xad\x98\xe5\xbc\x80\xe6\x9c\xba\xe9\xbb\x98\xe8\xae\xa4\xe7\x8a\xb6\xe6\x80\x81", 1800); /* 尚未保存开机默认状态 */
+    if (n < (int)(sizeof(snap) - 16u) || snap.magic != GX9_BOOT_MAGIC) {
+        if (show_toast) menu_toast(tr("\xe5\xb0\x9a\xe6\x9c\xaa\xe4\xbf\x9d\xe5\xad\x98\xe5\xbc\x80\xe6\x9c\xba\xe9\xbb\x98\xe8\xae\xa4\xe7\x8a\xb6\xe6\x80\x81"), 1800); /* 尚未保存开机默认状态 */
         return;
     }
     cfg = snap.nova_cfg;
@@ -3155,7 +3163,7 @@ void gx9_boot_restore_default(int show_toast)
     gx9_awb_lock = 0;
     g_awb_latched = 0;
     gx9_boot_apply();
-    if (show_toast) menu_toast("\xe5\xb7\xb2\xe6\x81\xa2\xe5\xa4\x8d\xe5\xbc\x80\xe6\x9c\xba\xe9\xbb\x98\xe8\xae\xa4\xe7\x8a\xb6\xe6\x80\x81", 1800); /* 已恢复开机默认状态 */
+    if (show_toast) menu_toast(tr("\xe5\xb7\xb2\xe6\x81\xa2\xe5\xa4\x8d\xe5\xbc\x80\xe6\x9c\xba\xe9\xbb\x98\xe8\xae\xa4\xe7\x8a\xb6\xe6\x80\x81"), 1800); /* 已恢复开机默认状态 */
 }
 
 static int gx9_split_active(void)
@@ -3424,8 +3432,11 @@ static uint8_t *gx9_ip_push_hook(uint32_t type, uint32_t idx)
                     }
                 }
             }
+            extern int feat_lut_active_now(void);
+            int feat_lut = (g_isp_on && feat_lut_active_now()) ? 1 : 0;
             if (g_isp_on) {
                 feat_ip_edit(image, type);
+                if (feat_lut) g_custom_lut_clear = 16u;
             }
             /* Apply GX9 ROM Cinelike D flat dynamic-range 42B gamma curve (0x044CB4BC) when enabled */
             if (cfg.cinelike && !cfg.look && !cfg.lut && !tone_active()) {
@@ -3444,8 +3455,8 @@ static uint8_t *gx9_ip_push_hook(uint32_t type, uint32_t idx)
             if (g_mix_ready && gx9_mix_or_lmonod_active()) {
                 lut3d_apply_packed(image, g_mix_packed, g_mix_serial);
                 lut3d_set_flags(image, 7u);
-                g_custom_lut_clear = 12u;
-            } else if (!g_isp_on && g_custom_lut_clear > 0u) {
+                g_custom_lut_clear = 16u;
+            } else if (!feat_lut && g_custom_lut_clear > 0u) {
                 lut3d_disable(image);
                 g_custom_lut_clear--;
             }
@@ -3788,7 +3799,7 @@ void nova_tick(uint32_t *key_status)
             g_fn_cooldown = 35u;
             if (gx9_screen_lock) {
                 gx9_screen_lock = 0;
-                feat_note("\xe9\x98\xb2\xe8\xaf\xaf\xe8\xa7\xa6\xe9\x94\x81\xe5\xb1\x8f\xe5\xb7\xb2\xe8\xa7\xa3\xe9\x99\xa4", 2000); /* 防误触锁屏已解除 */
+                feat_note(tr("\xe9\x98\xb2\xe8\xaf\xaf\xe8\xa7\xa6\xe9\x94\x81\xe5\xb1\x8f\xe5\xb7\xb2\xe8\xa7\xa3\xe9\x99\xa4"), 2000); /* 防误触锁屏已解除 */
                 if (g_plain_stable_ticks >= 25u) update_closed_hud(1);
             } else {
                 menu_open();
@@ -3808,7 +3819,7 @@ void nova_tick(uint32_t *key_status)
                 menu_close();
             } else if (gx9_screen_lock) {
                 gx9_screen_lock = 0;
-                feat_note("\xe9\x98\xb2\xe8\xaf\xaf\xe8\xa7\xa6\xe9\x94\x81\xe5\xb1\x8f\xe5\xb7\xb2\xe8\xa7\xa3\xe9\x99\xa4", 2000);
+                feat_note(tr("\xe9\x98\xb2\xe8\xaf\xaf\xe8\xa7\xa6\xe9\x94\x81\xe5\xb1\x8f\xe5\xb7\xb2\xe8\xa7\xa3\xe9\x99\xa4"), 2000);
                 if (g_plain_stable_ticks >= 25u) update_closed_hud(1);
             } else {
                 menu_open();
@@ -3859,7 +3870,7 @@ void nova_tick(uint32_t *key_status)
         g_ab_hold_cnt = 0u;
         g_ab_tap_ticks = 0u;
     }
-    if (want_ab != g_ab_bypass) {
+    if (!gx9_float_is_open() && want_ab != g_ab_bypass) {
         g_ab_bypass = want_ab;
         publish_isp_mbox(g_isp_hook_enabled);
         int gl = g_ab_bypass ? 0 : gx9_effective_grain_level(feat_grain_level());
@@ -3979,6 +3990,7 @@ void nova_tick(uint32_t *key_status)
             gx9_osd_clean_poll();
             gx9_og_poll();
             gx9_br4k_poll();
+            gx9_brfhd_poll();
             gx9_vq_poll();
         }
         return;
@@ -3991,6 +4003,7 @@ void nova_tick(uint32_t *key_status)
         ecm_poll();
         gx9_og_poll();
         gx9_br4k_poll();
+        gx9_brfhd_poll();
         gx9_vq_poll();
     }
 

@@ -184,6 +184,9 @@ static void fl_close(void)
     if (g_ab_bypass) {
         g_ab_bypass = 0;
         publish_isp_mbox(g_isp_hook_enabled);
+        int gl = gx9_effective_grain_level(feat_grain_level());
+        if (gl > 0 && (int)(g_grain_st & 0xfu) != gl) grain_set(gl, 0);
+        else if (gl <= 0 && (g_grain_hooked || g_still_grain_hooked)) grain_off();
     }
     fl_flush_save();
     if (g_plain_stable_ticks >= 25u) update_closed_hud(1);
@@ -309,7 +312,7 @@ void gx9_float_render_to_hud(uint32_t *fb_rgba, uint16_t *bx0, uint16_t *bx1, ui
             }
             const char *lbl = fl_item_label(g_float_tab, idx);
             u32 tc = is_sel ? col_amber : (is_act ? col_txt_hi : col_txt_dim);
-            g_textb_fit(&F_MDB, 22, ry + 24, (idx == 0) ? tr(lbl) : lbl, tc, 0, FL_W - 48);
+            g_textb_fit(&F_MDB, 22, ry + 24, (g_float_tab == 0 || idx == 0) ? tr(lbl) : lbl, tc, 0, FL_W - 48);
             if (is_act && !is_sel) {
                 g_rrect(FL_W - 26, ry + (FL_ROW_H / 2) - 3, 6, 6, 3, col_amber);
             }

@@ -12,10 +12,10 @@
 #include <unistd.h>
 
 struct gx9_usb_s {
-    IOUSBDeviceInterface    **dev;
+    IOUSBDeviceInterface182   **dev;
     IOUSBInterfaceInterface300 **intf;
-    UInt8                     pipe_out;
-    UInt8                     pipe_in;
+    UInt8                       pipe_out;
+    UInt8                       pipe_in;
 };
 
 void gx9_console_init(void) {
@@ -104,7 +104,7 @@ gx9_usb_t *gx9_usb_open(char *err, size_t err_sz) {
     }
 
     HRESULT hr = (*plugIn)->QueryInterface(plugIn,
-                                           CFUUIDGetUUIDBytes(kIOUSBDeviceInterfaceID),
+                                           CFUUIDGetUUIDBytes(kIOUSBDeviceInterfaceID182),
                                            (LPVOID *)&u->dev);
     (*plugIn)->Release(plugIn);
     if (hr != 0 || !u->dev) {
@@ -224,9 +224,12 @@ int gx9_usb_control_out(gx9_usb_t *u, uint16_t wIndex, char *err, size_t err_sz)
     req.noDataTimeout     = GX9_USB_TIMEOUT_MS;
     req.completionTimeout = GX9_USB_TIMEOUT_MS;
 
-    IOReturn kr = (*u->intf)->ControlRequestTO(u->intf, 0, &req);
+    IOReturn kr = (*u->dev)->DeviceRequestTO(u->dev, &req);
     if (kr != kIOReturnSuccess) {
-        snprintf(err, err_sz, "ControlRequestTO(wIndex=%u) failed (0x%08x)", wIndex, (unsigned)kr);
+        kr = (*u->intf)->ControlRequestTO(u->intf, 0, &req);
+    }
+    if (kr != kIOReturnSuccess) {
+        snprintf(err, err_sz, "DeviceRequestTO(wIndex=%u) failed (0x%08x)", wIndex, (unsigned)kr);
         return -1;
     }
     return 0;

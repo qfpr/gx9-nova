@@ -29,6 +29,7 @@ This document lists **every menu item currently present in `gx9-nova` (all 7 tab
 | **黑白滤镜 (B&W colour filter)** ★ | Choice | **GX9 Exclusive**: `Yellow / Orange / Red / Green` optical colour filters baked into the Venus 9×9×9 hardware 3D LUT. |
 | **锁定色温 (Lock AWB)** ★ | Toggle | **GX9 Exclusive**: Latches live 4-channel AWB gains inside `gx9_ip_push_hook` to prevent colour drift across bursts. |
 | **原图对比 (Before/After)** ★ | Choice | **GX9 Exclusive**: Hold `DISP.` or `Fn1` (`>= 0.28s`) to bypass LUT/mixer/split-toning/grain/WB; short press (`< 0.28s`) keeps native `DISP.`/`Fn1` intact. |
+| **快捷浮窗 (Quick LUT card)** ★ | Toggle | **GX9 Exclusive**: Hold `AF/AE LOCK` in Live View to open the tear-free smoked-glass switcher (`DISP.`/`Fn1`/touch tab switch, strict 3-way mutual exclusion). |
 
 ### 2. Video (`视频`)
 | Menu Item | Type | Description |
@@ -58,7 +59,6 @@ This document lists **every menu item currently present in `gx9-nova` (all 7 tab
 | **构图辅助线 (Composition Guides)** ★ | Choice | **GX9 Exclusive**: Diagonal, Cross-Diagonal, and 4-way Golden Ratio curves (`TL / TR / BR / BL`). |
 | **静音快门闪框 (Silent Shutter Flash)** ★ | Choice | **GX9 Exclusive**: ~80 ms 3-pixel edge flash (`White / Yellow / Red`) on shutter trigger. |
 | **电池电量显示 (Battery Readout)** ★ | Choice | **GX9 Exclusive**: Top-right Live View capsule (`Off / Percent (%) / % + Voltage`) calibrated from live battery ADC (`0x7F030014`) with 2S Li-ion curve. |
-| **快捷浮窗 (Quick LUT card)** ★ | Toggle | **GX9 Exclusive**: Hold `AF/AE LOCK` in Live View to open the tear-free smoked-glass switcher (`DISP.`/`Fn1`/touch tab switch, strict 3-way mutual exclusion). |
 | **极简水平仪 (Clean level gauge)** ★ | Toggle | **GX9 Exclusive**: Signature-verified `postboot1` halfword patch removing black boxes behind the native level gauge. |
 | **直方图半高 (Compact histogram)** ★ | Toggle | **GX9 Exclusive**: Signature-verified `postboot1` halfword patch shrinking the native live histogram to half height. |
 

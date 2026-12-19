@@ -134,7 +134,7 @@ s = s.replace(
     'og_is24c() ? "Open gate 4:3 24.00p on: re-enter movie mode" : "Open gate 4:3 23.98p on: re-enter movie mode"',
     '"Open Gate 4:3 30p \\xe5\\xb7\\xb2\\xe5\\xbc\\x80\\xe5\\x90\\xaf\\xef\\xbc\\x88MP4 4K 30p \\xe7\\x94\\x9f\\xe6\\x95\\x88\\xef\\xbc\\x89"'
 )
-s += "\nvoid gx9_set_status(const char *m) { set_status(m); }\n"
+s += "\nvoid gx9_set_status(const char *m) { set_status(m); }\nint feat_lut_active_now(void) { const plan *p = cur_plan; return (p && p->lut_on) ? 1 : 0; }\n"
 s = s.replace("feat_reset_all(); theme_changed(0);", "{ extern void gx9_ext_reset_all(void); feat_reset_all(); gx9_ext_reset_all(); } theme_changed(0);", 1)
 open(sys.argv[2], "w").write(s)
 PYEOF
@@ -164,6 +164,34 @@ drop = (
     '{"L.Monochrome D in Photo Style",',
 )
 s = "".join(l for l in s.splitlines(True) if not any(k in l for k in drop))
+old_pick_look = 'static void pick_look(item *it) { cfg.look = cfg.look == it->min ? 0 : it->min; feat_apply_look(); menu_toast(cfg.look ? look_get(cfg.look)->name : "Look off", 1200); }'
+assert old_pick_look in s
+s = s.replace(
+    old_pick_look,
+    'static void pick_look(item *it) { int next = (cfg.look == it->min) ? 0 : it->min; feat_film_loading(); cfg.look = next; feat_apply_look(); menu_toast(cfg.look ? look_get(cfg.look)->name : "Look off", 1200); }',
+    1,
+)
+old_look_off = 'static void look_off(item *it) { (void)it; cfg.look = 0; feat_apply_look(); menu_toast("Look off", 1000); }'
+assert old_look_off in s
+s = s.replace(
+    old_look_off,
+    'static void look_off(item *it) { (void)it; feat_film_loading(); cfg.look = 0; feat_apply_look(); menu_toast("Look off", 1000); }',
+    1,
+)
+old_inf_look = 'static const char *inf_cur_look(item *it) { (void)it; return cfg.look ? look_get(cfg.look)->name : "Off"; }'
+assert old_inf_look in s
+s = s.replace(
+    old_inf_look,
+    'static const char *inf_cur_look(item *it) { extern int gx9_recipe_idx; (void)it; return (!gx9_recipe_idx && cfg.look) ? look_get(cfg.look)->name : "Off"; }',
+    1,
+)
+old_inf_lut = 'static const char *inf_cur_lut(item *it) { (void)it; return (cfg.lut > 0 && cfg.lut <= n_luts) ? lut_name[cfg.lut - 1] : (n_luts ? "Off" : "No NOVALUTS.BIN"); }'
+assert old_inf_lut in s
+s = s.replace(
+    old_inf_lut,
+    'static const char *inf_cur_lut(item *it) { extern int gx9_recipe_idx; (void)it; return (!gx9_recipe_idx && cfg.lut > 0 && cfg.lut <= n_luts) ? lut_name[cfg.lut - 1] : (n_luts ? "Off" : "No NOVALUTS.BIN"); }',
+    1,
+)
 
 gx9_defs = """
 extern int gx9_organic_iq, gx9_split_hi, gx9_split_sh, gx9_split_str, gx9_vlog_assist, gx9_jpeg_hq, gx9_hl_protect;
