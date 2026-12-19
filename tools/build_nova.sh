@@ -103,6 +103,7 @@ s = s.replace(
     '"Open Gate 4:3 30p \\xe5\\xb7\\xb2\\xe5\\xbc\\x80\\xe5\\x90\\xaf\\xef\\xbc\\x88MP4 4K 30p \\xe7\\x94\\x9f\\xe6\\x95\\x88\\xef\\xbc\\x89"'
 )
 s += "\nvoid gx9_set_status(const char *m) { set_status(m); }\n"
+s = s.replace("feat_reset_all(); theme_changed(0);", "{ extern void gx9_ext_reset_all(void); feat_reset_all(); gx9_ext_reset_all(); } theme_changed(0);", 1)
 open(sys.argv[2], "w").write(s)
 PYEOF
     clang "${NFLAGS[@]}" -Wno-unused-function -c "$OBJ/feat_gx9.c" -o "$obj" &
@@ -137,6 +138,7 @@ extern int gx9_organic_iq, gx9_split_hi, gx9_split_sh, gx9_split_str, gx9_vlog_a
 extern int gx9_recipe_idx, gx9_comp_guide, gx9_grain_iso_atten, gx9_shutter_flash, gx9_ab_mode, gx9_screen_lock, gx9_boot_mode, gx9_batt_hud;
 extern int gx9_bw_filter, gx9_awb_lock;
 extern void gx9_ext_changed(void);
+extern void gx9_ext_reset_all(void);
 extern void gx9_awb_lock_changed(void);
 extern void gx9_recipe_apply(void);
 extern void gx9_recipe_save_slot(int slot);
@@ -306,6 +308,7 @@ idx = s.index("\n", s.index(anchor_ecm)) + 1
 hl_row = ' {"\\xe9\\xab\\x98\\xe5\\x85\\x89\\xe4\\xbf\\x9d\\xe6\\x8a\\xa4", IT_CHOICE, FL_NEW, IC_EXPOSURE, &gx9_hl_protect, GX9_HL, N(GX9_HL), 0,0,0,0, gx9_ext_ui_changed, 0, "\\xe5\\xae\\x9e\\xe6\\x97\\xb6\\xe7\\x9b\\x91\\xe6\\xb5\\x8b\\xe9\\xab\\x98\\xe5\\x85\\x89\\xe8\\xbf\\x87\\xe6\\x9b\\x9d\\xe5\\xb9\\xb6\\xe8\\x87\\xaa\\xe5\\x8a\\xa8\\xe5\\xbe\\xae\\xe9\\x99\\x8d\\xe6\\x9b\\x9d\\xe5\\x85\\x89\\xe8\\xa1\\xa5\\xe5\\x81\\xbf\\xef\\xbc\\x8c\\xe4\\xbf\\x9d\\xe6\\x8a\\xa4\\xe9\\xab\\x98\\xe5\\x85\\x89\\xe7\\xbb\\x86\\xe8\\x8a\\x82", 0},\n'
 s = s[:idx] + hl_row + s[idx:]
 
+s = s.replace("feat_reset_all(); theme_changed(0);", "{ extern void gx9_ext_reset_all(void); feat_reset_all(); gx9_ext_reset_all(); } theme_changed(0);", 1)
 open(sys.argv[2], "w").write(s)
 PYEOF
     clang "${NFLAGS[@]}" -Wno-unused-const-variable -Wno-unused-function -c "$OBJ/pages_gx9.c" -o "$obj" &
@@ -331,6 +334,7 @@ new_batt = (
     '    } }'
 )
 s = s.replace(old_batt, new_batt, 1)
+s = s.replace("feat_reset_all(); theme_changed(0);", "{ extern void gx9_ext_reset_all(void); feat_reset_all(); gx9_ext_reset_all(); } theme_changed(0);", 1)
 open(sys.argv[2], "w").write(s)
 PYEOF
     clang "${NFLAGS[@]}" -c "$OBJ/ui_gx9.c" -o "$obj" &
@@ -533,6 +537,7 @@ s = s.replace(
     "u32 i18n_generation(void) { return ((u32)(cn_wanted() == CN_LANG) << 29) | (cn_active() ? (cn_generation() | 0x40000000u) : real_i18n_generation()); }",
     1,
 )
+s = s.replace("feat_reset_all(); theme_changed(0);", "{ extern void gx9_ext_reset_all(void); feat_reset_all(); gx9_ext_reset_all(); } theme_changed(0);", 1)
 open(sys.argv[2], "w").write(s)
 PYEOF
     clang "${NFLAGS[@]}" -c "$OBJ/cn_hooks_gx9.c" -o "$obj" &

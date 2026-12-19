@@ -612,12 +612,6 @@ static void publish_isp_mbox(int on)
     if (g_ab_bypass) {
         mb->mix_on = 0u;
         mb->lmonod = 0u;
-        GX9_WB_AB = 0;
-        GX9_WB_GM = 0;
-    } else {
-        /* Sync user WB shift to GX9 native WB Shift registers (-9..+9) */
-        if (wb_shift_ab >= -9 && wb_shift_ab <= 9) GX9_WB_AB = (int16_t)wb_shift_ab;
-        if (wb_shift_gm >= -9 && wb_shift_gm <= 9) GX9_WB_GM = (int16_t)wb_shift_gm;
     }
     if (!eff_on) {
         if (extra_lut) {
@@ -765,6 +759,9 @@ void p_code_patch(u32 a, const u8 *b, u32 n)
         uint16_t h1 = (uint16_t)b[2] | ((uint16_t)b[3] << 8);
         volatile uint16_t *p16 = (volatile uint16_t *)(unsigned long)a;
         p16[0] = h0; p16[1] = h1;
+    } else if (n == 2u && (a & 1u) == 0u) {
+        uint16_t h0 = (uint16_t)b[0] | ((uint16_t)b[1] << 8);
+        *(volatile uint16_t *)(unsigned long)a = h0;
     } else {
         volatile uint8_t *dst = (volatile uint8_t *)(unsigned long)a;
         for (u32 i = 0; i < n; i++) dst[i] = b[i];
@@ -1102,7 +1099,12 @@ typedef int (*gx9_fs_find_close_fn)(int h, int h2);
 int  fs_get_volume(int d, void **v) { return GX9_FS_GET_VOLUME(d, v); }
 int  fs_find(void *v, void *s, int *h, void *a, int *f, unsigned l, int *h2) { return GX9_FS_FIND(v, s, h, a, f, l, h2); }
 int  fs_find_close(int h, int h2) { return GX9_FS_FIND_CLOSE(h, h2); }
-int  pstyle_refresh(void) { return 0; }
+#define GX9_PSTYLE_DIRTY          (*(volatile uint32_t *)0x061293F8u) /* 0x041AFE5E async Venus cmd 0x03 refresh */
+#define GX9_STILL_GRAIN_BL_SITE   0x041D443Au /* bl 0x041D4D52 (00 f0 8a fc) at top of 0x041D43FC still capture */
+#define GX9_STILL_GRAIN_ORIG_FN   0x041D4D52u
+#define GX9_STILL_GRAIN_VEN       0x04760D20u /* Dedicated 8B Thumb-2 veneer in program.bin free 0xFF padding */
+
+int  pstyle_refresh(void) { GX9_PSTYLE_DIRTY = 1u; __asm__ volatile ("dsb sy" ::: "memory"); return 0; }
 void pstyle_restore_all_rows(void) {}
 void pstyle_restore_all_families(void) {}
 int  pstyle_rows_of_style(int s, int *r, int m) { (void)s; (void)r; (void)m; return 0; }
@@ -1112,164 +1114,96 @@ int  pstyle_install_curve(int r, const u8 *rec, int w) { (void)r; (void)rec; (vo
 const u8 *pstyle_rom_family(int f) { (void)f; return g_rom_fam0; }
 int  pstyle_names_enable(int on) { return on; }
 int  pstyle_current(void) { return (int)GX9_PHOTO_STYLE; }
-/* Real-HW GX9 Film Grain:
- * 1. Hardware Venus Engine Rough-Monochrome JPEG Grain Stage Hook @ 0x041F78AA!
- *    0x041F78AA (ldr.w r0, [r4, #0xc0]) is the universal choke point in GX9's JPEG
- *    development engine where req[+0x160] (kind) is copied to req[+0x3c0] before
- *    dispatching to 0x041F7388 -> 0x041F5D64/620E -> 0x041F55C6 -> 0x0403B572 -> 0x0403BAEE
- *    (blend weight table 0x0458F7F2: {0xc0, 0xa0, 0x80, 0x60, 0x40} = 25%/50%/75% grain).
- *    Works for ALL color & monochrome still JPEGs without altering color/3D LUT/Photo Style!
- * 2. Live View ISP Texture/Grain (+0x99a sharp, +0x85c NR, +0x1462 NR_POST) +
- *    GX9 Native Photo Style Grain Effect byte @ 0x0613814F (0=Off, 1=Low, 2=Std, 3=High). */
-#define GX9_PSTYLE_GRAIN        (*(volatile uint8_t *)0x0613814Fu)
-#define GX9_GRAIN_HOOK_AT       0x041F78AAu /* Live View/preview: ldr.w r0, [r4, #0xc0] (d4 f8 c0 00) */
-#define GX9_GRAIN_VEN           0x04760D20u /* 8B long-branch veneer -> gx9_grain_stub */
-#define GX9_STILL_GRAIN_HOOK_AT 0x040F88BEu /* 20MP still JPEG: ldr.w r0, [r4, #0x158] (d4 f8 58 01) */
-#define GX9_STILL_GRAIN_VEN     0x04760D30u /* 8B long-branch veneer -> gx9_still_grain_stub */
 
-static const uint8_t g_grain_orig4[4]       = { 0xd4u, 0xf8u, 0xc0u, 0x00u };
-static const uint8_t g_still_grain_orig4[4] = { 0xd4u, 0xf8u, 0x58u, 0x01u };
-volatile uint32_t    g_grain_cfg = 0; /* 0 = off; else 0x80000000 | variant (0/2/4) */
-volatile uint32_t    g_grain_hits = 0;
-volatile uint32_t    g_still_grain_hits = 0;
+/* Real-HW GX9 V1.5 Native Factory Still Film Grain (kind = 9, 0x0420A65E -> 0x04266218):
+ * Stock firmware reloads [0x03EB2000 + style*8 + 6] = 0 on every shutter half-press (0x0418D428 ->
+ * 0x0427F10E), wiping 0x0613814F back to 0 for non-Monochrome styles.
+ * Instead of dirtying the 0x03EB2000 EEPROM shadow table, we hook 0x041D443A (bl 0x041D4D52, where
+ * r0 = shot_desc) at the entry of 0x041D43FC. When NOVA grain is active and no Creative Control
+ * filter (+0x6d0..+0x714) is set, we populate shot_desc + 0x71c = 1 (kind=9 enable) and
+ * shot_desc + 0x720 = eff_lv (1=Low, 2=Std, 3=High, sigma 7/10/18 from factory 0x03F18C1E curve).
+ * Panasonic's native 0x04266218 Box-Muller Gaussian + Venus hardware resizer (0x0403BD70) + 64 KB
+ * cached 2D LUT worker task (0x04211030) then renders authentic luma-only silver-halide film grain
+ * onto every captured photo across ALL Color & 3D LUT styles, with zero Playback contention! */
+static const uint8_t g_still_grain_bl_orig[4] = { 0x00u, 0xf0u, 0x8au, 0xfcu };
+volatile uint32_t    g_grain_cfg = 0; /* 0 = off; else 0x80000000 | level (1..3) */
 static uint32_t      g_grain_st = 0;
 static uint8_t       g_grain_hooked = 0;
 static uint8_t       g_still_grain_hooked = 0;
-static uint8_t       g_grain_saved_orig = 0;
-static uint8_t       g_grain_orig_val = 0;
 
-static void gx9_enc_bw(uint32_t from, uint32_t to, uint8_t o[4]);
+static uint32_t gx9_still_grain_prep_hook(uint8_t *desc)
+{
+    typedef uint32_t (*orig_prep_fn)(uint8_t *);
+    uint32_t mode = ((orig_prep_fn)(GX9_STILL_GRAIN_ORIG_FN | 1u))(desc);
+    if (desc && !g_ab_bypass && (g_grain_cfg & 0x80000000u)) {
+        int lv = gx9_effective_grain_level(feat_grain_level());
+        if (lv > 0) {
+            if (lv > 3) lv = 3;
+            uint32_t cc = *(volatile uint32_t *)(desc + 0x6d0u) |
+                          *(volatile uint32_t *)(desc + 0x6dcu) |
+                          *(volatile uint32_t *)(desc + 0x6e4u) |
+                          *(volatile uint32_t *)(desc + 0x6f8u) |
+                          *(volatile uint32_t *)(desc + 0x70cu) |
+                          *(volatile uint32_t *)(desc + 0x714u);
+            if (cc == 0u) {
+                *(volatile uint32_t *)(desc + 0x71cu) = 1u;
+                *(volatile uint32_t *)(desc + 0x720u) = (uint32_t)lv;
+                *(volatile uint32_t *)(desc + 0x724u) = 0u;
+                *(volatile uint32_t *)(desc + 0x728u) = 0u;
+                volatile uint32_t *gdbg = (volatile uint32_t *)(NOVA_IO_MBOX_PA + 80u);
+                *gdbg = ((*gdbg + 1u) & 0x00ffffffu) | ((uint32_t)lv << 24);
+            }
+        }
+    }
+    return mode;
+}
 
-/* Zero-stack Thumb-2 stub @ 0x041F78AA (Live View / preview: r4 = req + 0xa0):
- * Preserves r4..r11, sp, lr; uses only scratch r0..r2.
- * Returns to 0x041F78C1 (str.w r0, [r4, #0x320] = req[+0x3c0])! */
-__asm__(
-"  .text\n  .thumb\n  .syntax unified\n  .p2align 2\n"
-"  .global gx9_grain_stub\n  .type gx9_grain_stub, %function\n  .thumb_func\n"
-"gx9_grain_stub:\n"
-"  ldr.w r0, [r4, #0xc0]\n"      /* original instruction: r0 = req[+0x160] (kind) */
-"  cmp   r0, #0\n"
-"  bne   1f\n"                    /* stock effect active -> keep it untouched */
-"  ldr   r1, .Lgcfg\n"
-"  ldr   r1, [r1]\n"
-"  cmp   r1, #0\n"
-"  beq   1f\n"                    /* NOVA grain off -> leave r0 = 0 */
-"  movs  r0, #2\n"                /* kind = 2 (Rough Monochrome hardware grain) */
-"  str.w r0, [r4, #0xc0]\n"       /* req[+0x160] = 2 */
-"  movs  r2, #1\n"
-"  str.w r2, [r4, #0xc4]\n"       /* req[+0x164] = flag = 1 */
-"  uxtb  r2, r1\n"
-"  str.w r2, [r4, #0xc8]\n"       /* req[+0x168] = variant (0=Low, 2=Std, 4=High) */
-"  ldr   r1, .Lghits\n"
-"  ldr   r2, [r1]\n"
-"  adds  r2, r2, #1\n"
-"  str   r2, [r1]\n"
-"1:\n"
-"  ldr   pc, .Lret_c0\n"          /* -> 0x041F78C1 (str.w r0, [r4, #0x320]) */
-"  .p2align 2\n"
-".Lgcfg:   .word g_grain_cfg\n"
-".Lghits:  .word g_grain_hits\n"
-".Lret_c0: .word 0x041F78C1\n"
-);
-
-/* Zero-stack Thumb-2 stub @ 0x040F88BE (20MP full-res still JPEG job start):
- * Sets job->filter_kind (+0x158) = 2 (Rough Monochrome hardware grain),
- * job->filter_flag (+0x15c) = 1, job->filter_variant (+0x160) = 0/2/4,
- * so 0x040F88BE acquires filter ref, 0x040F8924 disables direct bypass,
- * 0x040F9C9A/0x040FAA32 dispatches 0x0420A160 -> 0x0403B0A4 -> 0x0403BAEE
- * on the full-res 20MP YUV before JPEG encode, and 0x040F8556 releases cleanly. */
-__asm__(
-"  .text\n  .thumb\n  .syntax unified\n  .p2align 2\n"
-"  .global gx9_still_grain_stub\n  .type gx9_still_grain_stub, %function\n  .thumb_func\n"
-"gx9_still_grain_stub:\n"
-"  ldr.w r0, [r4, #0x158]\n"      /* original instruction: r0 = job->filter_kind */
-"  cmp   r0, #0\n"
-"  bne   1f\n"                    /* stock Creative Control filter active -> keep untouched */
-"  ldr   r1, .Lsgcfg\n"
-"  ldr   r1, [r1]\n"
-"  cmp   r1, #0\n"
-"  beq   1f\n"                    /* NOVA grain off -> leave r0 = 0 */
-"  movs  r0, #2\n"                /* kind = 2 (Rough Monochrome hardware grain) */
-"  str.w r0, [r4, #0x158]\n"
-"  movs  r2, #1\n"
-"  str.w r2, [r4, #0x15c]\n"
-"  uxtb  r2, r1\n"
-"  strb.w r2, [r4, #0x160]\n"      /* variant: 0=Low(25%), 2=Std(50%), 4=High(75%) */
-"  ldr   r1, .Lsghits\n"
-"  ldr   r2, [r1]\n"
-"  adds  r2, r2, #1\n"
-"  str   r2, [r1]\n"
-"1:\n"
-"  ldr   pc, .Lsret\n"            /* -> 0x040F88C3 (cbz r0, 0x040F88C8) */
-"  .p2align 2\n"
-".Lsgcfg:  .word g_grain_cfg\n"
-".Lsghits: .word g_still_grain_hits\n"
-".Lsret:   .word 0x040F88C3\n"
-);
-extern void gx9_grain_stub(void);
-extern void gx9_still_grain_stub(void);
 void grain_off(void);
 
 int  grain_set(int st, int sz)
 {
-    static const uint8_t var_tbl[4] = { 0u, 0u, 2u, 4u }; /* Off, Low(25%), Std(50%), High(75%) */
     (void)sz;
     if (st <= 0) { grain_off(); return 0; }
     if (st > 3) st = 3;
-    if (!g_grain_saved_orig) {
-        g_grain_orig_val = GX9_PSTYLE_GRAIN;
-        g_grain_saved_orig = 1u;
-    }
-    g_grain_cfg = 0x80000000u | (uint32_t)var_tbl[st];
-    if (!g_grain_hooked) {
-        if (memcmp((const void *)GX9_GRAIN_HOOK_AT, g_grain_orig4, 4u) == 0) {
+    g_grain_cfg = 0x80000000u | (uint32_t)st;
+    g_grain_st  = 0x100u | (uint32_t)st;
+    volatile nova_io_mbox_t *io_emu = (volatile nova_io_mbox_t *)NOVA_IO_MBOX_PA;
+    if (!g_still_grain_hooked && io_emu->magic != NOVA_IO_MAGIC) {
+        if (memcmp((const void *)GX9_STILL_GRAIN_BL_SITE, g_still_grain_bl_orig, 4u) == 0) {
             uint32_t ven[2];
             ven[0] = 0xf000f8dfu; /* ldr.w pc, [pc, #0] */
-            ven[1] = ((uint32_t)(unsigned long)gx9_grain_stub) | 1u;
-            p_code_patch(GX9_GRAIN_VEN, (const uint8_t *)ven, 8u);
-            uint8_t bw[4];
-            gx9_enc_bw(GX9_GRAIN_HOOK_AT, GX9_GRAIN_VEN, bw);
-            p_code_patch(GX9_GRAIN_HOOK_AT, bw, 4u);
-            g_grain_hooked = 1u;
-        }
-    }
-    if (!g_still_grain_hooked) {
-        if (memcmp((const void *)GX9_STILL_GRAIN_HOOK_AT, g_still_grain_orig4, 4u) == 0) {
-            uint32_t ven[2];
-            ven[0] = 0xf000f8dfu; /* ldr.w pc, [pc, #0] */
-            ven[1] = ((uint32_t)(unsigned long)gx9_still_grain_stub) | 1u;
+            ven[1] = ((uint32_t)(unsigned long)gx9_still_grain_prep_hook) | 1u;
             p_code_patch(GX9_STILL_GRAIN_VEN, (const uint8_t *)ven, 8u);
-            uint8_t bw[4];
-            gx9_enc_bw(GX9_STILL_GRAIN_HOOK_AT, GX9_STILL_GRAIN_VEN, bw);
-            p_code_patch(GX9_STILL_GRAIN_HOOK_AT, bw, 4u);
+            int32_t off = (int32_t)GX9_STILL_GRAIN_VEN - (int32_t)(GX9_STILL_GRAIN_BL_SITE + 4u);
+            uint32_t s  = ((uint32_t)off >> 24) & 1u;
+            uint32_t i1 = ((uint32_t)off >> 23) & 1u;
+            uint32_t i2 = ((uint32_t)off >> 22) & 1u;
+            uint16_t h1 = (uint16_t)(0xf000u | (s << 10) | (((uint32_t)off >> 12) & 0x3ffu));
+            uint16_t h2 = (uint16_t)(0xd000u | (((~(i1 ^ s)) & 1u) << 13) |
+                                     (((~(i2 ^ s)) & 1u) << 11) | (((uint32_t)off >> 1) & 0x7ffu));
+            uint8_t bbuf[4] = { (uint8_t)h1, (uint8_t)(h1 >> 8), (uint8_t)h2, (uint8_t)(h2 >> 8) };
+            p_code_patch(GX9_STILL_GRAIN_BL_SITE, bbuf, 4u);
             g_still_grain_hooked = 1u;
         }
     }
-    g_grain_st = 0x100u | (uint32_t)st;
-    GX9_PSTYLE_GRAIN = (uint8_t)st;
+    __asm__ volatile ("dsb sy" ::: "memory");
     publish_isp_mbox(g_isp_on);
     return 0;
 }
 void grain_off(void)
 {
     g_grain_cfg = 0u;
-    if (g_grain_hooked) {
-        p_code_patch(GX9_GRAIN_HOOK_AT, g_grain_orig4, 4u);
-        g_grain_hooked = 0u;
-    }
     if (g_still_grain_hooked) {
-        p_code_patch(GX9_STILL_GRAIN_HOOK_AT, g_still_grain_orig4, 4u);
+        p_code_patch(GX9_STILL_GRAIN_BL_SITE, g_still_grain_bl_orig, 4u);
         g_still_grain_hooked = 0u;
     }
-    if (g_grain_saved_orig) {
-        GX9_PSTYLE_GRAIN = g_grain_orig_val;
-        g_grain_saved_orig = 0u;
-    }
+    g_grain_hooked = 0u;
+    __asm__ volatile ("dsb sy" ::: "memory");
     g_grain_st = 0u;
     publish_isp_mbox(g_isp_on);
 }
 u32  grain_state(void) { return g_grain_st; }
-int  g9g_hook_set(int lv) { (void)lv; return 0; }
+int  g9g_hook_set(int lv) { return (lv > 0) ? grain_set(lv, 0) : (grain_off(), 0); }
 void g9g_hook_off(void) {}
 int  mg_lmonod_install(void) { publish_isp_mbox(g_isp_on); return 0; }
 void mg_lmonod_remove(void)  { publish_isp_mbox(g_isp_on); }
@@ -1568,7 +1502,7 @@ int  g9_ae_apply(int a)
 {
     (void)a;
     static const uint16_t isolo_tbl[17] = {
-        0, 100, 125, 160, 200, 250, 320, 400, 500, 640, 800, 1000, 1250, 1600, 2000, 3200, 6400
+        0, 100, 125, 160, 200, 250, 320, 400, 500, 640, 800, 1000, 1250, 1600, 2000, 2500, 3200
     };
     static const uint16_t isohi_tbl[23] = {
         0, 200, 250, 320, 400, 500, 640, 800, 1000, 1250, 1600, 2000, 2500,
@@ -1599,7 +1533,7 @@ int  g9_ae_apply(int a)
         for (int i = 0; i < 7; i++) {
             uint8_t rec[6];
             memcpy(rec, g_ae_orig[i], 6u);
-            if (mss > 0) {
+            if (mss > 0 && (i < 5 || cfg.g9_minss_flash)) {
                 rec[0] = (uint8_t)(tv_thr & 0xff);
                 rec[1] = (uint8_t)((tv_thr >> 8) & 0xff);
             }
@@ -1875,11 +1809,13 @@ int  g9_fnx_oplock(void) { return 0; }
 #define GX9_MTX_WORDS 33u
 
 static uint8_t  g_night_on = 0;
+static uint8_t  g_vlog_mtx_on = 0;
 static uint8_t  g_night_have_orig = 0;
 static uint32_t g_night_orig[2 * GX9_MTX_WORDS];
 static uint32_t g_night_want[2][GX9_MTX_WORDS];
 static uint16_t g_night_fw_sat = 0x40u;
-static uint8_t  g_night_sat_forced = 0;
+static uint8_t  g_night_sat_forced = 0; /* 1=night luma(0), 2=vlog assist(1.375x) */
+extern int gx9_vlog_assist;
 
 static void gx9_mtx_build_ch(uint32_t *w, uint32_t inc)
 {
@@ -1888,6 +1824,20 @@ static void gx9_mtx_build_ch(uint32_t *w, uint32_t inc)
     w[1] = 0x44444444u;
     w[2] = 0x44444444u;
     for (uint32_t k = 0; k < 8u; k++) w[3u + k] = pair;
+}
+
+/* Display-only V-Log L -> Rec.709 16-segment hardware AVIO MTX curve (sum = 255):
+ * Crushes V-Log black pedestal (32 -> 4), expands shadow/midtone contrast, smooth highlight roll-off.
+ * Runs purely in AVIO LCD/EVF display hardware — ZERO effect on recorded MP4/JPEG even while recording! */
+static void gx9_mtx_build_vlog709(uint32_t *w)
+{
+    static const uint8_t inc[16] = { 1, 3, 14, 24, 30, 30, 27, 23, 20, 18, 16, 14, 12, 10, 8, 5 };
+    w[0] = 1u;
+    w[1] = 0x44444444u;
+    w[2] = 0x44444444u;
+    for (uint32_t k = 0; k < 8u; k++) {
+        w[3u + k] = (uint32_t)inc[k * 2u] | ((uint32_t)inc[k * 2u + 1u] << 16);
+    }
 }
 
 static uint32_t gx9_mtx_lv_inc(int lv)
@@ -1916,15 +1866,19 @@ static void gx9_night_sat_update(void)
     volatile uint32_t *sat = (volatile uint32_t *)GX9_HW_SAT;
     uint32_t reg = *sat;
     uint16_t v = (uint16_t)(reg & 0xffffu);
-    int want_luma = (g_night_on && cfg.g9_night_luma) ? 1 : 0;
-    if (want_luma) {
-        if (v != 0u) {
-            g_night_fw_sat = v;
-            *sat = (reg & 0xffff0000u);
-        }
+    int mode = (g_night_on && cfg.g9_night_luma) ? 1 : (g_vlog_mtx_on ? 2 : 0);
+    if (mode == 1) {
+        if (g_night_sat_forced == 0u && v != 0u) g_night_fw_sat = v;
+        if (v != 0u) *sat = (reg & 0xffff0000u);
         g_night_sat_forced = 1u;
+    } else if (mode == 2) {
+        if (g_night_sat_forced == 0u && v != 0u) g_night_fw_sat = v;
+        uint16_t target = (uint16_t)(((uint32_t)g_night_fw_sat * 11u) >> 3); /* 1.375x V-709 sat */
+        if (target > 0xffu) target = 0xffu;
+        if (v != target) *sat = (reg & 0xffff0000u) | (uint32_t)target;
+        g_night_sat_forced = 2u;
     } else if (g_night_sat_forced) {
-        if (v == 0u) *sat = (reg & 0xffff0000u) | (uint32_t)g_night_fw_sat;
+        *sat = (reg & 0xffff0000u) | (uint32_t)g_night_fw_sat;
         g_night_sat_forced = 0u;
     }
 }
@@ -1991,7 +1945,32 @@ void g9_night_remove(void)
 }
 void g9_night_poll(void)
 {
-    if (!g_night_on) return;
+    int want_vlog = (!g_night_on && !g_ab_bypass && gx9_vlog_assist &&
+                     (cfg.look == 95 || cfg.look == 96 ||
+                      (GX9_PHOTO_STYLE == 0x0fu && !cfg.look && !cfg.lut))) ? 1 : 0;
+    if (want_vlog && !g_vlog_mtx_on) {
+        if (!g_night_have_orig) {
+            volatile uint32_t *tab = (volatile uint32_t *)GX9_MTX_TABLE;
+            for (uint32_t i = 0; i < GX9_MTX_WORDS; i++) {
+                g_night_orig[i * 2u]      = tab[i * 2u];
+                g_night_orig[i * 2u + 1u] = tab[i * 2u + 1u];
+            }
+            g_night_have_orig = 1u;
+        }
+        for (uint32_t out = 0; out < 2u; out++) {
+            gx9_mtx_build_vlog709(&g_night_want[out][0]);
+            gx9_mtx_build_vlog709(&g_night_want[out][11]);
+            gx9_mtx_build_vlog709(&g_night_want[out][22]);
+        }
+        g_vlog_mtx_on = 1u;
+        gx9_mtx_write_table(0);
+        gx9_night_sat_update();
+    } else if (!want_vlog && g_vlog_mtx_on) {
+        g_vlog_mtx_on = 0u;
+        if (!g_night_on && g_night_have_orig) gx9_mtx_write_table(1);
+        gx9_night_sat_update();
+    }
+    if (!g_night_on && !g_vlog_mtx_on) return;
     gx9_night_sat_update();
     uint32_t act = *(volatile uint32_t *)GX9_MTX_OUT;
     if (act > 1u) return;
@@ -2493,6 +2472,8 @@ typedef uint8_t *(*gx9_ip_get_fn)(uint32_t type, uint32_t idx);
 static u16      g_mix_packed[LUT3D_PACKED_U16];
 static uint32_t g_mix_hash = 0;
 static uint32_t g_mix_serial = 0x584D0001u;
+static volatile uint8_t g_mix_ready = 0;
+static volatile uint8_t g_custom_lut_clear = 0;
 
 /* ---- GX9 Exclusive Imaging Extensions (persisted in A:\GX9EXT.CFG) ---- */
 int gx9_organic_iq      = 0;   /* 0=Off, 1=Light(50%,NR1), 2=Cinema(20%,NR0), 3=Ultra-Soft(0%,NR0) */
@@ -2683,6 +2664,35 @@ void gx9_ext_changed(void)
 {
     g_mix_hash = 0u; /* force 3D LUT rebuild on next tick */
     gx9_ext_save();
+    publish_isp_mbox(g_isp_hook_enabled);
+}
+
+void gx9_ext_reset_all(void)
+{
+    gx9_organic_iq      = 0;
+    gx9_split_hi        = 0;
+    gx9_split_sh        = 0;
+    gx9_split_str       = 40;
+    gx9_vlog_assist     = 0;
+    gx9_jpeg_hq         = 0;
+    gx9_hl_protect      = 0;
+    gx9_recipe_idx      = 0;
+    gx9_comp_guide      = 0;
+    gx9_grain_iso_atten = 0;
+    gx9_shutter_flash   = 0;
+    gx9_ab_mode         = 0;
+    gx9_screen_lock     = 0;
+    gx9_boot_mode       = 0;
+    gx9_batt_hud        = 0;
+    gx9_bw_filter       = 0;
+    gx9_awb_lock        = 0;
+    g_awb_latched       = 0;
+    g_hl_delta          = 0;
+    g_mix_hash          = 0u;
+    g_mix_ready         = 0u;
+    p_file_remove("A:\\GX9EXT.CFG");
+    grain_off();
+    g9_night_poll();
     publish_isp_mbox(g_isp_hook_enabled);
 }
 
@@ -2977,9 +2987,11 @@ static int ycbcr_to_band8(int cb, int cr)
     return (ay >= ax) ? 6 : 7;                         /* Violet / Magenta */
 }
 
+extern int ui_lut_strength;
 static void gx9_rebuild_mix_lut_if_needed(void)
 {
     uint32_t h = (uint32_t)cfg.lmonod ^ (g_isp_seq << 3) ^ ((uint32_t)cfg.look << 12) ^ ((uint32_t)cfg.lut << 20);
+    h = h * 33u ^ ((uint32_t)(cfg.look_strength & 0xff) << 16) ^ ((uint32_t)(ui_lut_strength & 0xff) << 8) ^ (uint32_t)(cfg.film_var & 0xff);
     h = h * 33u ^ ((uint32_t)gx9_split_hi << 16) ^ ((uint32_t)gx9_split_sh << 8) ^ (uint32_t)gx9_split_str ^ ((uint32_t)gx9_bw_filter << 24);
     const int *ms = &cfg.cm_s0, *mh = &cfg.cm_h0;
     for (int i = 0; i < 8; i++) h = h * 33u ^ (uint32_t)(ms[i] + 128) ^ ((uint32_t)(mh[i] + 128) << 8);
@@ -3089,15 +3101,6 @@ static void gx9_rebuild_mix_lut_if_needed(void)
     lut3d_pack(g_mix_packed, lut);
 }
 
-static volatile uint8_t g_mix_ready = 0;
-
-/* Panasonic V-709 monitoring curve (42B, matches looks.c "V-709") for V-Log L View Assist on Live View */
-static const u8 g_v709_curve[42] = {
-    102,119,119,119,119,119,119,136,136,136,153,153,186,204,
-     46, 15, 28, 22, 19, 16, 15, 12, 11, 11, 10,  8,  8,  7,
-     14, 12, 11, 10,  8,  9, 14, 12, 12, 10, 16, 25, 33, 21
-};
-
 static void gx9_organic_iq_edit(u8 *img, int lv)
 {
     /* Verified from GX9 0x0403E9DC..0x0403EAA8 & 0x041C8B92:
@@ -3159,23 +3162,15 @@ static uint8_t *gx9_ip_push_hook(uint32_t type, uint32_t idx)
             if (g_isp_on) {
                 feat_ip_edit(image, type);
             }
-            /* V-Log L View Assist: when shooting V-Log L (cfg.look == 95 or 96), show V-709
-             * monitoring preview on Live View (type == 0) while encoding pure V-Log L on type == 1! */
-            if (gx9_vlog_assist && type == 0u && (cfg.look == 95 || cfg.look == 96)) {
-                tone_install(image, g_v709_curve);
-                chroma_install(image, 136);
-            }
             /* Apply GX9 ROM Cinelike D flat dynamic-range 42B gamma curve (0x044CB4BC) when enabled */
             if (cfg.cinelike && !cfg.look && !cfg.lut && !tone_active()) {
                 tone_install(image, (const u8 *)0x044CB4BCu);
                 chroma_install(image, 112); /* flat Cine-D saturation (-12%) */
             }
-            /* Apply real-HW Venus Engine ISP grain/texture (Live View + Still JPEG) with High-ISO attenuation */
-            int glv = gx9_effective_grain_level(feat_grain_level());
-            int tx  = gx9_effective_grain_level(cfg.texture);
-            if (tx > glv) glv = tx;
-            if (glv > 0) {
-                mg_grain_edit(image, type, glv);
+            /* Texture (video/live detail & NR reduction): ONLY for cfg.texture, never for film grain! */
+            int tx = gx9_effective_grain_level(cfg.texture);
+            if (tx > 0 && gx9_organic_iq == 0) {
+                mg_grain_edit(image, type, tx);
             }
             /* Organic IQ (anti-digital sharpening/NR): softens harsh digital edge halos & removes NR smearing */
             if (gx9_organic_iq > 0) {
@@ -3184,6 +3179,10 @@ static uint8_t *gx9_ip_push_hook(uint32_t type, uint32_t idx)
             if (g_mix_ready && gx9_mix_or_lmonod_active()) {
                 lut3d_apply_packed(image, g_mix_packed, g_mix_serial);
                 lut3d_set_flags(image, 7u);
+                g_custom_lut_clear = 12u;
+            } else if (!g_isp_on && g_custom_lut_clear > 0u) {
+                lut3d_disable(image);
+                g_custom_lut_clear--;
             }
         }
     }
