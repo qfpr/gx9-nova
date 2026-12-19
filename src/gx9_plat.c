@@ -587,7 +587,16 @@ static void publish_ae_and_extras(volatile nova_isp_mbox_t *mb)
         if (s != 0 || h != 0) mix_on = 1u;
     }
     mb->mix_on = mix_on;
-    mb->lmonod = (uint8_t)(cfg.lmonod ? 1u : 0u);
+    {
+        int lm = 0;
+        if (cfg.lmonod) {
+            int s = (cfg.look > 0) ? cfg.look_strength : 100;
+            if (s < 0) s = 0;
+            if (s > 100) s = 100;
+            lm = (s == 1) ? 2 : s; /* reserve 1 for legacy 100% compat */
+        }
+        mb->lmonod = (uint8_t)lm;
+    }
     mb->ecm_on = (uint8_t)(cfg.ecm ? 1u : 0u);
     int ilo = (cfg.g9_isolo >= 0 && cfg.g9_isolo < 17) ? cfg.g9_isolo : 0;
     int ihi = (cfg.g9_isohi >= 0 && cfg.g9_isohi < 23) ? cfg.g9_isohi : 0;
@@ -3323,12 +3332,16 @@ static void gx9_rebuild_mix_lut_if_needed(void)
             lut[idx] = (uint8_t)yv;
             ncb = 0; ncr = 0;
         } else if (cfg.lmonod) {
-            /* L.Monochrome D: rich contrast S-curve + pure monochrome */
+            /* L.Monochrome D: rich contrast S-curve + monochrome scaled by look_strength */
+            int str = (cfg.look > 0) ? cfg.look_strength : 100;
+            if (str < 0) str = 0; else if (str > 100) str = 100;
             int d = yv - 32;
-            yv = yv + (d * (32 - (d < 0 ? -d : d))) / 128;
+            int dy = (d * (32 - (d < 0 ? -d : d))) / 128;
+            yv = yv + (dy * str) / 100;
             if (yv < 0) yv = 0; if (yv > 63) yv = 63;
             lut[idx] = (uint8_t)yv;
-            ncb = 0; ncr = 0;
+            ncb = (cb * (100 - str)) / 100;
+            ncr = (cr * (100 - str)) / 100;
         } else if ((cb | cr) != 0) {
             int b = ycbcr_to_band8(cb, cr);
             int sat = 100 + ms[b];

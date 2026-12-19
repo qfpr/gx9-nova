@@ -329,13 +329,17 @@ static inline void pvc02v_nova_isp_apply(const Pvc02vNovaIspMbox *nb,
     }
 
     if (nb->lmonod) {
-        /* Punchy L.Monochrome D contrast curve when user enabled L.Monochrome D */
+        /* Punchy L.Monochrome D contrast curve + pure monochrome desaturation.
+         * nb->lmonod == 1 (legacy boolean) -> 100%; 2..100 -> strength %. */
+        float w = (nb->lmonod == 1u)
+                      ? 1.0f
+                      : pvc02v_isp_clampf((float)nb->lmonod * 0.01f, 0.0f, 1.0f);
         float lum = (0.299f * r + 0.587f * g + 0.114f * b) * (1.0f / 255.0f);
         float s_lum = lum + 0.28f * (lum * (1.0f - lum) * (2.0f * lum - 1.0f) * 2.0f);
         float out_m = pvc02v_isp_clampf(s_lum * 255.0f, 0.0f, 255.0f);
-        if (fabsf(r - g) < 8.0f && fabsf(g - b) < 8.0f) {
-            r = g = b = out_m;
-        }
+        r = pvc02v_isp_clampf(r + (out_m - r) * w, 0.0f, 255.0f);
+        g = pvc02v_isp_clampf(g + (out_m - g) * w, 0.0f, 255.0f);
+        b = pvc02v_isp_clampf(b + (out_m - b) * w, 0.0f, 255.0f);
     }
 
     if (nb->grain > 0u) {

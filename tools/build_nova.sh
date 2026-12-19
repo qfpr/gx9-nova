@@ -134,6 +134,15 @@ s = s.replace(
     'og_is24c() ? "Open gate 4:3 24.00p on: re-enter movie mode" : "Open gate 4:3 23.98p on: re-enter movie mode"',
     '"Open Gate 4:3 30p \\xe5\\xb7\\xb2\\xe5\\xbc\\x80\\xe5\\x90\\xaf\\xef\\xbc\\x88MP4 4K 30p \\xe7\\x94\\x9f\\xe6\\x95\\x88\\xef\\xbc\\x89"'
 )
+old_eng_sat = """    int want_tone = cfg.live && (have_look || tone_active()), want_sat = cfg.live && cfg.look_sat, want_tex = cfg.texture > 0 && cfg.texture <= 3;"""
+assert old_eng_sat in s
+new_eng_sat = """    int mono_curve = (have_look && !cfg.lmonod && look_get(cfg.look)->mono && !(lutfilm_active() && !lut_vbase()));
+    int eff_sat = mono_curve ? (((100 - cfg.look_strength) * (100 + cfg.look_sat)) / 100) : (100 + cfg.look_sat);
+    if (eff_sat < 0) eff_sat = 0;
+    int want_tone = cfg.live && (have_look || tone_active()), want_sat = cfg.live && (eff_sat != 100), want_tex = cfg.texture > 0 && cfg.texture <= 3;"""
+s = s.replace(old_eng_sat, new_eng_sat, 1)
+assert "    p->sat = 100 + cfg.look_sat;" in s
+s = s.replace("    p->sat = 100 + cfg.look_sat;", "    p->sat = eff_sat;", 1)
 s += "\nvoid gx9_set_status(const char *m) { set_status(m); }\nint feat_lut_active_now(void) { const plan *p = cur_plan; return (p && p->lut_on) ? 1 : 0; }\n"
 s = s.replace("feat_reset_all(); theme_changed(0);", "{ extern void gx9_ext_reset_all(void); feat_reset_all(); gx9_ext_reset_all(); } theme_changed(0);", 1)
 open(sys.argv[2], "w").write(s)
