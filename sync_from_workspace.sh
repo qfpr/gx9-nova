@@ -7,7 +7,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 WS=$(cd "$HERE/.." && pwd)
 
 echo "==> Syncing NOVA GX9 port sources..."
-cp "$WS/nova/gx9_plat.c" "$HERE/src/"
+cp "$WS/nova/gx9_plat.c" "$WS/nova/"gx9_*.inc "$HERE/src/"
 cp "$WS/nova/inc/stdio.h" "$WS/nova/inc/string.h" "$HERE/src/inc/"
 cp "$WS/nova/stub/loader_stub.c" "$WS/nova/stub/og_usb_patch.c" "$HERE/src/stub/"
 

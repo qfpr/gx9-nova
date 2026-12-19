@@ -26,6 +26,10 @@ This document lists **every menu item currently present in `gx9-nova` (all 7 tab
 | **Texture (video / live)** | Choice | Reduces NR / boosts fine sensor texture for video and live view. |
 | **有机画质 (Organic IQ)** ★ | Choice | **GX9 Exclusive**: Proportionally suppresses all 8 Venus sharpening bands + NR (`Off / Light 50% / Cinema 20% / Zero`). |
 | **JPEG 画质 (Super-Fine JPEG)** ★ | Choice | **GX9 Exclusive**: Hooks hardware JPEG Q-tables (`0x0408C344`) for near-lossless `Fine 95%` / `Super-Fine 98%` still JPEGs. |
+| **黑白滤镜 (B&W colour filter)** ★ | Choice | **GX9 Exclusive**: `Yellow / Orange / Red / Green` optical colour filters baked into the Venus 9×9×9 hardware 3D LUT. |
+| **锁定色温 (Lock AWB)** ★ | Toggle | **GX9 Exclusive**: Latches live 4-channel AWB gains inside `gx9_ip_push_hook` to prevent colour drift across bursts. |
+| **胶片光晕 (Film halation)** ★ | Choice | **GX9 Exclusive**: Renders warm CineStill red-orange highlight halation in still JPEGs (`Off / Light / Standard / Strong`; `.RW2` untouched). |
+| **相框水印 (Photo frame & EXIF)** ★ | Choice | **GX9 Exclusive**: Adds zero-crop gallery frames (`Fuji White / Hassy Center / Classic Black / Corner EXIF`) with M43 crest, real-time EXIF, and gravity-adaptive portrait rotation. |
 | **原图对比 (Before/After)** ★ | Choice | **GX9 Exclusive**: Hold `DISP.` or `Fn1` (`>= 0.28s`) to bypass LUT/mixer/split-toning/grain/WB; short press (`< 0.28s`) keeps native `DISP.`/`Fn1` intact. |
 
 ### 2. Video (`视频`)
@@ -33,7 +37,7 @@ This document lists **every menu item currently present in `gx9-nova` (all 7 tab
 |---|---|---|
 | **Remove 29:59 limit** | Toggle | Patches the GX9 V1.5 recording limit check (`0x0400EA88`) in RAM. |
 | **4K bitrate (experimental)** | Choice | Raises 4K encoder bitrate target (`Camera 100M / 125M / 150M / 200M`; requires V60+ card; resets to Camera on boot). |
-| **片门全开 (Open Gate)** ★ | Choice | **GX9 Exclusive**: `Off / 4:3 30p` (`3328×2496` 100 Mbps MP4 + AAC via minimal 9-site native Mode-4 pipeline in MP4 4K 30p). |
+| **片门全开 (Open Gate)** ★ | Choice | **GX9 Exclusive**: `Off / 4:3 30p` (`3328×2496` 100 Mbps MP4 + AAC via minimal 9-site native Mode-4 pipeline in MP4 4K 30p). **⚠️ Note: In `MP4 4K 30P`, standby Live View uses the `3568×2676` (`1.45×`) 4:3 video crop while still JPEGs shoot full `5184×3888` (`1.0×`); turn Off for everyday still photography.** |
 | **4K 24p** | Choice | Simplified to `关闭 / 真 24.00p` (exact 24.000 Hz sensor retiming + MP4 timescale denominator `1001 → 1000`). |
 | **V-Log 监看还原 (V-Log View Assist)** ★ | Toggle | **GX9 Exclusive**: Displays Panasonic V-709 monitoring curve on Live View while recording pure V-Log L. |
 | **Synchro Scan + Frequency** | Toggle / 0.1 Hz | Precision `0.01 Hz` shutter hook (`0x04033766`) in Creative Video S/M mode to eliminate LED/screen flicker. |
@@ -55,11 +59,14 @@ This document lists **every menu item currently present in `gx9-nova` (all 7 tab
 | **构图辅助线 (Composition Guides)** ★ | Choice | **GX9 Exclusive**: Diagonal, Cross-Diagonal, and 4-way Golden Ratio curves (`TL / TR / BR / BL`). |
 | **静音快门闪框 (Silent Shutter Flash)** ★ | Choice | **GX9 Exclusive**: ~80 ms 3-pixel edge flash (`White / Yellow / Red`) on shutter trigger. |
 | **电池电量显示 (Battery Readout)** ★ | Choice | **GX9 Exclusive**: Top-right Live View capsule (`Off / Percent (%) / % + Voltage`) calibrated from live battery ADC (`0x7F030014`) with 2S Li-ion curve. |
+| **快捷浮窗 (Quick LUT card)** ★ | Toggle | **GX9 Exclusive**: Hold `AF/AE LOCK` in Live View to open the tear-free smoked-glass switcher (`DISP.`/`Fn1`/touch tab switch, strict 3-way mutual exclusion). |
+| **极简水平仪 (Clean level gauge)** ★ | Toggle | **GX9 Exclusive**: Signature-verified `postboot1` halfword patch removing black boxes behind the native level gauge. |
+| **直方图半高 (Compact histogram)** ★ | Toggle | **GX9 Exclusive**: Signature-verified `postboot1` halfword patch shrinking the native live histogram to half height. |
 
 ### 5. Interface (`界面`)
 | Menu Item | Type | Description |
 |---|---|---|
-| **Language** | Choice | Simplified to **`简体中文` / `English`** (keeps CJK glyph store resident in both modes so GX9 labels never render `?`). |
+| **Language** | Choice | Simplified to **`简体中文` / `English`** (keeps CJK glyph store resident in both modes so all 20 GX9-exclusive labels never render `?`). |
 | **Accent colour** | Choice | `Lumix yellow / Leica red / Teal / Mono`. |
 | **Open NOVA with** | Choice | `Hold MENU / Hold DISP. / Hold Fn1` (short press keeps normal camera function). |
 | **Status chip in live view** | Toggle | Shows compact active look / LUT chip at top center in Live View. |

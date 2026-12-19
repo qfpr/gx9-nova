@@ -2998,7 +2998,8 @@ static uint32_t pvc02v_key_bit(QKeyCode qcode)
     case Q_KEY_CODE_DELETE:     return 0x00000100u; /* KEY_DELETE / BACK */
     case Q_KEY_CODE_A:          return 0x00000200u; /* KEY_SHUTTER_HALF */
     case Q_KEY_CODE_TAB:
-    case Q_KEY_CODE_R:          return 0x00000400u; /* KEY_MOVIE */
+    case Q_KEY_CODE_R:
+    case Q_KEY_CODE_G:          return 0x00000400u; /* KEY_AF_AE_LOCK / MOVIE */
     case Q_KEY_CODE_SPC:        return 0x00000800u; /* KEY_SHUTTER_FULL */
     case Q_KEY_CODE_E:          return 0x00001000u; /* KEY_EXPOSE */
     case Q_KEY_CODE_Q:

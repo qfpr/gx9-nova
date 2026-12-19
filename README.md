@@ -39,6 +39,10 @@
 |---|---|
 | ![Boot Default Snapshot](docs/images/12_nova_tools_boot.png) | ![Live View LUT & Battery](docs/images/13_emu_liveview_lut_batt.png) |
 
+| Smoked-Glass Quick LUT Card + Clean Level Gauge + Half-Height Histogram | Direct-Out JPEG Halation & Zero-Crop Gallery Frame Settings |
+|---|---|
+| ![Quick LUT Card & Clean OSD](docs/images/14_emu_float_card.png) | ![Film Halation & Frame Watermark](docs/images/15_nova_halation_frame.png) |
+
 | GX9 Virtual Camera Live View (Real `.RW2` ISP + 128-bin Histogram + NOVA Chip) |
 |---|
 | ![GX9 Emulator Live View](docs/images/06_emu_liveview.png) |
@@ -83,8 +87,8 @@
 - **Exposure Tools**: Exposure Compensation in `M` mode (with Auto ISO), Auto-ISO min/max limits & minimum shutter speed, per-metering Exposure Offset (`±1 EV`)
 - **Overlays & Interface**: Cinema & social Frame Guides (`2.39:1` through `9:16` + `3:4`), outside dimming, Safe Area, Red Night Mode (LCD & EVF AVIO matrix), native capacitive touchscreen interception, real hardware shutter count (`0x03EB5A04`), Simplified Chinese & English UI
 
-### GX9-Exclusive Additions (New in `gx9-nova`)
-1. **Open Gate 4:3 30p Video (`3328×2496` 100 Mbps MP4 + AAC)**: Minimal 9-site native Mode-4 pipeline (`Approach A`); activates automatically in MP4 4K 30p and restores cleanly when switching to 4K 24p or 4K Photo.
+### GX9-Exclusive Additions (20 Features in `gx9-nova`)
+1. **Open Gate 4:3 30p Video (`3328×2496` 100 Mbps MP4 + AAC)**: Minimal 9-site native Mode-4 pipeline (`Approach A`); activates automatically in MP4 4K 30p and restores cleanly when switching to 4K 24p or 4K Photo (**⚠️ Turn this Off for everyday still photography — see the Important Note below**).
 2. **V-Log L View Assist**: Displays a Panasonic V-709 monitoring curve on Live View while recording pure flat V-Log L.
 3. **Organic IQ**: Proportionally attenuates all 8 Venus Engine edge-sharpening bands + NR (`Light 50%` / `Cinema 20%` / `Zero Sharpening & NR Off`) to eliminate digital halos.
 4. **Hardware Split Toning**: Independent 6-colour Highlight & Shadow tinting with adjustable strength, baked directly into the hardware 3D LUT.
@@ -101,6 +105,14 @@
 15. **Exact Battery Percentage & Live Voltage**: Calibrated from GX9's 10-bit battery ADC (`0x7F030014`, 10.8V 1:3.6 divider) with a 4-sample EMA filter and 8-point 2S Li-ion (DMW-BLG10) discharge curve — displayed in the NOVA top bar, `Overlays → Battery readout` (top-right Live View capsule), and `About → Battery`.
 16. **Hardware B&W Optical Colour Filters (`Yellow / Orange / Red / Green`)**: Baked directly into the Venus Engine 9×9×9 3D LUT via YCbCr→RGB filter weights + film S-curve (stacks cleanly with Split Toning for warm/selenium B&W).
 17. **One-Click Live AWB Lock (`Looks → Lock AWB`)**: Latches the camera's live 4-channel white balance gains `[B, Gb, Gr, R]` before NOVA's film WB shift to prevent colour drift across bursts.
+18. **Live-View Smoked-Glass Quick Film/LUT Floating Card (Hold `AF/AE LOCK`, or hold `G` in QEMU)**: Long-press `AF/AE LOCK` (~0.4s) in plain Live View to open a tear-free, ping-pong double-buffered smoked-glass switcher on the left without leaving Live View (short-press replays native `AF/AE LOCK`). Switch tabs between **Recipes / Films / Live LUT** via **`DISP.`**, **`Fn1`**, or **direct touch** (strict 3-way mutual exclusion automatically resets the other two modes to `Off` when any preset is chosen), and adjust items/strength (`±10%`) via D-pad, Front/Rear dials, or touch slider, with `AF/AE LOCK` Before/After bypass and instant half-shutter dismissal.
+19. **Minimal Native Level Gauge & Half-Height Native Histogram (`Overlays → Clean level gauge / Compact histogram`)**: Full-function FNV-1a signature-verified `postboot1` halfword RAM patches that remove the black background boxes behind the native level gauge and shrink the native live histogram to half height (100% reversible).
+20. **Direct-Out JPEG Cinema Halation & Zero-Crop M43 EXIF Gallery Frames (`Looks → Film halation / Photo frame & EXIF`)**: Adds warm CineStill-style red-orange highlight halation (`Light / Standard / Strong`) and 4 zero-crop gallery frames (`Fuji White / Hassy Center / Classic Black / Corner EXIF`) with M43 crest, real-time Aperture/Shutter/ISO/Focal-Length EXIF, and gravity-adaptive portrait rotation — leaving `.RW2` untouched and preserving native `kind = 9` film grain when off (supported on both real GX9 hardware and the QEMU emulator).
+
+> [!WARNING]
+> **⚠️ Important Note: Open Gate 4:3 30p & Still-Photo Live View Field of View**
+> - When the camera's video quality is set to **`MP4 4K 30P`** and **`Video → Open Gate`** is enabled in NOVA, the sensor runs in **4:3 central 1:1 video standby readout (`3568×2676`, ~`1.45×` crop / ~47% of sensor area)** even in `P / A / S / M` standby so pressing Record starts `3328×2496` 4:3 30p immediately. When you press the shutter to take a still photo, firmware switches to **full 20 MP sensor readout (`5184×3888`, also 4:3, `1.0×` full wide angle)**. As a result, **saved `.JPG` stills have the exact same 4:3 aspect ratio as Live View, but show a wider field of view than the Live View preview**.
+> - **Recommendation**: **Set `NOVA → Video → Open Gate` to `Off` during everyday still photography** (then press Playback once and half-press shutter, or turn the Mode Dial once, to refresh the sensor mode) so Live View returns to 100% full-sensor uncropped framing matching saved JPEGs 1:1. Re-enable it only when shooting 4:3 Open Gate 30p video.
 
 ---
 
@@ -235,6 +247,7 @@ You can load official **Panasonic LUMIX Lab / LUMIX Club** Real-Time LUTs or any
 ## Credits & Disclaimer
 
 - **Upstream NOVA**: Built upon [frxncyyy/nova](https://github.com/frxncyyy/nova) by **frxncyyy** and contributors.
+- **Community Inspiration & Acknowledgements**: Special thanks to **[FuchaZ/gx9-nova-lab](https://github.com/FuchaZ/gx9-nova-lab)** for pioneering ideas and exploration around clean viewfinder OSD (minimal level gauge & compact histogram), live-view quick look switching, and in-camera JPEG halation & EXIF gallery frames on the DC-GX9 (all implemented clean-room from scratch in this repository).
 - **No Proprietary Firmware**: This repository contains **only original source code, build scripts, and documentation**. No Panasonic firmware images, ROM dumps, or copyrighted binaries are included or distributed.
 - **Disclaimer**: Independent, non-commercial community project. Use at your own risk. "Panasonic" and "LUMIX" are registered trademarks of Panasonic Holdings Corporation; this project is not affiliated with, endorsed by, or sponsored by Panasonic.
 - **License**: **MIT License + Commons Clause v1.0** (free for personal & community use; commercial sale prohibited — see [LICENSE](LICENSE)).

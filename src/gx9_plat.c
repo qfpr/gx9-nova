@@ -114,7 +114,12 @@ typedef struct {
     uint8_t  ae_minss;
     int8_t   ae_expo_ofs;
     uint8_t  pad4[2];
+    uint8_t  halation;
+    uint8_t  watermark;
+    uint16_t focal_mm;
+    char     look_label[32];
 } nova_isp_mbox_t;
+_Static_assert(__builtin_offsetof(nova_isp_mbox_t, halation) == 0x8ECu, "mbox ext offset");
 
 #define NOVA_IO_MBOX_PA     0x11518000u
 #define NOVA_IO_MAGIC       0x4843544Eu   /* "NTCH" */
@@ -565,6 +570,9 @@ static int g_isp_hook_enabled = 0;
 static volatile uint8_t g_ab_bypass = 0;
 static uint32_t g_prev_keys;
 static int gx9_effective_grain_level(int base);
+extern int gx9_quick_card, gx9_clean_level, gx9_compact_hist, gx9_halation, gx9_watermark;
+static const char *gx9_active_look_label(void);
+static uint16_t gx9_current_focal_mm(void);
 
 static void publish_ae_and_extras(volatile nova_isp_mbox_t *mb)
 {
@@ -597,6 +605,13 @@ static void publish_ae_and_extras(volatile nova_isp_mbox_t *mb)
     if (eo < -6) eo = -6;
     if (eo > 6) eo = 6;
     mb->ae_expo_ofs = (int8_t)eo;
+    mb->halation  = g_ab_bypass ? 0u : (uint8_t)((gx9_halation >= 0 && gx9_halation <= 3) ? gx9_halation : 0);
+    mb->watermark = g_ab_bypass ? 0u : (uint8_t)((gx9_watermark >= 0 && gx9_watermark <= 4) ? gx9_watermark : 0);
+    mb->focal_mm  = gx9_current_focal_mm();
+    const char *lbl = gx9_active_look_label();
+    for (int i = 0; i < 31 && lbl[i]; i++) mb->look_label[i] = lbl[i];
+    int llen = 0; while (llen < 31 && lbl[llen]) llen++;
+    for (int i = llen; i < 32; i++) mb->look_label[i] = '\0';
 }
 
 static void gx9_apply_bw_split_lut9(uint8_t lut[2187], int has_base);
@@ -636,7 +651,8 @@ static void publish_isp_mbox(int on)
             mb->grain = 0;
             mb->active = (uint8_t)((mb->lut_on || mb->mix_on || mb->lmonod || mb->ecm_on ||
                                     mb->ae_iso_lo || mb->ae_iso_hi ||
-                                    mb->ae_minss || mb->ae_expo_ofs) ? 1u : 0u);
+                                    mb->ae_minss || mb->ae_expo_ofs ||
+                                    mb->halation || mb->watermark) ? 1u : 0u);
         }
         mb->magic = NOVA_ISP_MAGIC;
         mb->seq = ++g_isp_seq;
@@ -1135,7 +1151,8 @@ static uint32_t gx9_still_grain_prep_hook(uint8_t *desc)
 {
     typedef uint32_t (*orig_prep_fn)(uint8_t *);
     uint32_t mode = ((orig_prep_fn)(GX9_STILL_GRAIN_ORIG_FN | 1u))(desc);
-    if (desc && !g_ab_bypass && (g_grain_cfg & 0x80000000u)) {
+    if (desc && !g_ab_bypass && (g_grain_cfg & 0x80000000u) &&
+        gx9_halation == 0 && gx9_watermark == 0) {
         int lv = gx9_effective_grain_level(feat_grain_level());
         if (lv > 0) {
             if (lv > 3) lv = 3;
@@ -2026,6 +2043,21 @@ int nm_language(void) { return 6; } /* Simplified Chinese for NOVA i18n */
 #define NOVA_FB0_PA         0x10E00000u
 #define NOVA_FB1_PA         0x11184000u
 #define NOVA_HUD_PA         0x11520000u   /* 864 * 480 * 4 = 1.58 MiB transparent overlay */
+#define HUD_CACHED_0        0x01520000u   /* uncached PA 0x11520000 (NOVA_HUD_PA) */
+#define HUD_CACHED_1        0x01184000u   /* uncached PA 0x11184000 (NOVA_FB1_PA, idle when !menu_is_open()) */
+
+typedef struct {
+    uint32_t cached_base;
+    uint16_t x0, x1, y0, y1;
+} hud_slot_t;
+
+static volatile uint32_t g_hud_active_slot = 0u; /* 0=none, 1=slot0, 2=slot1 */
+static hud_slot_t        g_hud_slots[2];
+static uint8_t           g_hud_ping = 0u;
+static uint8_t           g_hud_need_full_clear[2] = { 1u, 1u };
+static uint16_t          g_hud_prev_y0[2] = { 0u, 0u };
+static uint16_t          g_hud_prev_y1[2] = { GX9_OSD_H, GX9_OSD_H };
+static uint8_t           g_hud_fb1_touched = 0u;
 
 static u32 g_band_buf[SCR_W * 48];
 static u32 g_chip_spr[240 * 32];
@@ -2039,7 +2071,6 @@ static uint32_t g_last_tp_seq;
 static uint8_t  g_tp_was_down;
 static uint32_t g_hud_seq;
 static uint32_t g_last_hud_hash;
-static uint16_t g_hud_x0, g_hud_x1, g_hud_y0, g_hud_y1;
 static volatile uint8_t  g_shutter_flash_ticks = 0;
 static volatile uint32_t g_still_jpeg_cnt = 0;
 static uint32_t          g_still_jpeg_seen = 0;
@@ -2145,7 +2176,17 @@ static void hud_golden_spiral(uint32_t *fb, int fx0, int fy0, int fx1, int fy1, 
     #undef MAP_Y
 }
 
+static uint16_t g_plain_stable_ticks = 0;
 extern int gx9_batt_hud;
+extern int gx9_recipe_idx;
+void gx9_recipe_apply_live(void);
+
+void gx9_recipe_apply(void);
+void gx9_ext_changed(void);
+static void gx9_ext_save(void);
+static void update_closed_hud(int force);
+#include "gx9_float_card.inc"
+
 static uint8_t g_prev_batt_hud_on = 0;
 static uint8_t g_batt_clear_commits = 0;
 
@@ -2182,17 +2223,20 @@ static void update_closed_hud(int force)
     }
     g_prev_batt_hud_on = (uint8_t)(batt_on != 0);
 
+    int fl_open = gx9_float_is_open();
     int a = 0, b = 0;
     int gkind = feat_guide_lines(112, 0, 752, 480, &a, &b);
-    int has_any = (chip_kind != 0) || (batt_on != 0) || (gkind != 0) ||
+    int has_any = fl_open || (chip_kind != 0) || (batt_on != 0) || (gkind != 0) ||
                   (cfg.safe == 1 || cfg.safe == 2) ||
                   (gx9_comp_guide > 0) || (cfg.rec_frame2 && p_recording());
 
     if (!has_any) {
-        if (io->nova_hud_pa != 0u) {
+        if (g_hud_active_slot != 0u || io->nova_hud_pa != 0u) {
+            g_hud_active_slot = 0u;
             io->nova_hud_pa = 0u;
             io->nova_hud_seq = ++g_hud_seq;
             g_last_hud_hash = 0u;
+            __asm__ volatile ("dsb sy" ::: "memory");
         }
         return;
     }
@@ -2205,17 +2249,35 @@ static void update_closed_hud(int force)
     if (batt_on) {
         h = h * 33u ^ (uint32_t)batt_on ^ ((uint32_t)(batt_pct & 0xff) << 4) ^ ((uint32_t)((batt_mv + 5) / 10) << 12);
     }
+    if (fl_open) h = h * 33u ^ gx9_float_state_hash();
     for (int i = 0; chip_txt[i]; i++) h = h * 33u ^ (uint8_t)chip_txt[i];
-    if (!force && h == g_last_hud_hash && io->nova_hud_pa == NOVA_HUD_PA) {
+    if (!force && h == g_last_hud_hash && g_hud_active_slot != 0u && io->nova_hud_pa != 0u) {
         return;
     }
     g_last_hud_hash = h;
 
-    uint32_t *fb = (uint32_t *)NOVA_HUD_PA;
-    /* Flush & discard any cached lines from render_and_flip()'s 0x0ED20000 alias
-     * BEFORE clearing uncached 0x1ED20000, so dirty 32B cache lines can never evict onto HUD! */
-    dcache_clean_inval_range(0x01520000u, GX9_OSD_W * GX9_OSD_H * 4u);
-    memset(fb, 0, GX9_OSD_W * GX9_OSD_H * 4u);
+    /* Ping-pong into the inactive cached HUD buffer so the 60 Hz AVIO task on Core 1
+     * never observes a half-zeroed or half-rendered frame. */
+    uint32_t back_idx = (uint32_t)(g_hud_ping ^ 1u);
+    uint32_t back_c = back_idx ? HUD_CACHED_1 : HUD_CACHED_0;
+    uint32_t *fb = (uint32_t *)(unsigned long)back_c;
+    uint16_t clr_y0, clr_y1;
+    if (g_hud_need_full_clear[back_idx]) {
+        dcache_inval_range(back_c, GX9_OSD_W * GX9_OSD_H * 4u);
+        memset(fb, 0, GX9_OSD_W * GX9_OSD_H * 4u);
+        clr_y0 = 0u;
+        clr_y1 = GX9_OSD_H;
+        g_hud_need_full_clear[back_idx] = 0u;
+    } else {
+        uint16_t py0 = g_hud_prev_y0[back_idx];
+        uint16_t py1 = g_hud_prev_y1[back_idx];
+        if (py1 > py0 && py1 <= GX9_OSD_H) {
+            memset(fb + (uint32_t)py0 * GX9_OSD_W, 0,
+                   (uint32_t)(py1 - py0) * GX9_OSD_W * 4u);
+        }
+        clr_y0 = py0;
+        clr_y1 = py1;
+    }
     /* Track tight bounding box so gx9_hud_blend_onto_osd() stays <0.05ms in AVIO task! */
     uint16_t bx0 = 864u, bx1 = 0u, by0 = 480u, by1 = 0u;
     if (gkind != 0 || cfg.safe == 1 || cfg.safe == 2 || gx9_comp_guide > 0) {
@@ -2234,7 +2296,6 @@ static void update_closed_hud(int force)
         if (72u  > by1) by1 = 72u;
     }
     if (bx0 >= bx1 || by0 >= by1) { bx0 = 312u; bx1 = 552u; by0 = 46u; by1 = 74u; }
-    g_hud_x0 = bx0; g_hud_x1 = bx1; g_hud_y0 = by0; g_hud_y1 = by1;
 
     /* 1. Cinema frame guide lines + outer darkening over 4:3 Live View (x=112..752) */
     uint32_t lc = argb_to_rgba(feat_guide_colour());
@@ -2334,11 +2395,35 @@ static void update_closed_hud(int force)
         }
     }
 
+    /* 3c. Smoked-glass Quick Film/LUT Floating Card (24..310, y=56..412) */
+    if (fl_open) {
+        gx9_float_render_to_hud(fb, &bx0, &bx1, &by0, &by1);
+    }
+
     /* 4. Red recording border & silent shutter flash are drawn directly in gx9_avio_commit_hook */
+    uint16_t flush_y0 = (clr_y0 < by0) ? clr_y0 : by0;
+    uint16_t flush_y1 = (clr_y1 > by1) ? clr_y1 : by1;
+    if (flush_y1 > GX9_OSD_H) flush_y1 = GX9_OSD_H;
+    if (flush_y1 > flush_y0) {
+        dcache_clean_inval_range(back_c + (uint32_t)flush_y0 * GX9_OSD_W * 4u,
+                                 (uint32_t)(flush_y1 - flush_y0) * GX9_OSD_W * 4u);
+    }
+    g_hud_prev_y0[back_idx] = by0;
+    g_hud_prev_y1[back_idx] = by1;
+    if (back_idx == 1u) g_hud_fb1_touched = 1u;
+
+    g_hud_slots[back_idx].cached_base = back_c;
+    g_hud_slots[back_idx].x0 = bx0;
+    g_hud_slots[back_idx].x1 = bx1;
+    g_hud_slots[back_idx].y0 = by0;
+    g_hud_slots[back_idx].y1 = by1;
     __asm__ volatile ("dsb sy" ::: "memory");
-    dcache_inval_range(0x01520000u, GX9_OSD_W * GX9_OSD_H * 4u);
-    io->nova_hud_pa = NOVA_HUD_PA;
+
+    g_hud_ping = (uint8_t)back_idx;
+    g_hud_active_slot = back_idx + 1u;
+    io->nova_hud_pa = back_c | 0x10000000u;
     io->nova_hud_seq = ++g_hud_seq;
+    __asm__ volatile ("dsb sy" ::: "memory");
 }
 
 /* Real-HW AVIO GFX Commit Hook (0x0407FE3C / 0x0407FF66)
@@ -2351,33 +2436,36 @@ static uint32_t g_nova_cur_fb_pa = NOVA_FB0_PA;
 static void gx9_hud_blend_onto_osd(uint32_t osd_pa)
 {
     if (osd_pa < 0x10000000u || osd_pa >= 0x1E000000u) return;
-    uint32_t x0 = g_hud_x0 & ~1u, x1 = (g_hud_x1 + 1u) & ~1u;
-    uint32_t y0 = g_hud_y0, y1 = g_hud_y1;
+    uint32_t slot = g_hud_active_slot;
+    if (slot < 1u || slot > 2u) return;
+    hud_slot_t snap = g_hud_slots[slot - 1u];
+    uint32_t x0 = snap.x0 & ~1u, x1 = (snap.x1 + 1u) & ~1u;
+    uint32_t y0 = snap.y0, y1 = snap.y1;
     if (x1 > GX9_OSD_W) x1 = GX9_OSD_W;
     if (y1 > GX9_OSD_H) y1 = GX9_OSD_H;
-    /* Read via cached 0x0ED20000 (invalidated on HUD update) over tight bounding box only */
-    const uint32_t *hud = (const uint32_t *)0x01520000u;
+    const uint32_t *hud = (const uint32_t *)(unsigned long)snap.cached_base;
     uint32_t *dst_base = (uint32_t *)(unsigned long)osd_pa;
+    int fl_on = gx9_float_is_open();
     for (uint32_t y = y0; y < y1; y++) {
         const uint32_t *src = hud + y * GX9_OSD_W;
         uint32_t *dst = dst_base + y * GX9_OSD_STRIDE;
+        int in_fl_y = (fl_on && y >= (uint32_t)FL_Y && y < (uint32_t)(FL_Y + FL_H));
         for (uint32_t x = x0; x < x1; x += 2u) {
             uint32_t p0 = src[x], p1 = src[x + 1u];
             if ((p0 | p1) == 0u) continue;
-            if (p0) {
-                uint32_t a = p0 & 0xffu;
-                if (a >= 240u || dst[x] == 0u) dst[x] = p0;
-            }
-            if (p1) {
-                uint32_t a = p1 & 0xffu;
-                if (a >= 240u || dst[x + 1u] == 0u) dst[x + 1u] = p1;
+            if (in_fl_y && x >= (uint32_t)FL_X && x < (uint32_t)(FL_X + FL_W)) {
+                /* 100% idempotent write: AVIO Plane 6 hardware mixes RGBA alpha over Live View,
+                 * so direct assignment overwrites stale scroll text without darkening on re-commit! */
+                if (p0) dst[x] = p0;
+                if (p1) dst[x + 1u] = p1;
+            } else {
+                if (p0 && ((p0 & 0xffu) >= 240u || dst[x] == 0u)) dst[x] = p0;
+                if (p1 && ((p1 & 0xffu) >= 240u || dst[x + 1u] == 0u)) dst[x + 1u] = p1;
             }
         }
     }
     __asm__ volatile ("dsb sy" ::: "memory");
 }
-
-static uint16_t g_plain_stable_ticks = 0;
 
 static void gx9_avio_commit_hook(uint32_t *desc)
 {
@@ -2392,27 +2480,38 @@ static void gx9_avio_commit_hook(uint32_t *desc)
                 desc[3] = g_nova_cur_fb_pa;
             } else {
                 volatile nova_io_mbox_t *io = (volatile nova_io_mbox_t *)NOVA_IO_MBOX_PA;
-                if (g_chip_clear_commits > 0u && g_plain_stable_ticks >= 25u &&
-                    desc[3] >= 0x10000000u && desc[3] < 0x1E000000u && (desc[3] & 3u) == 0u) {
-                    uint32_t *db = (uint32_t *)(unsigned long)desc[3];
-                    for (uint32_t y = 46u; y < 74u; y++) {
-                        memset(db + y * GX9_OSD_STRIDE + 312u, 0, 240u * 4u);
+                if (io->magic != NOVA_IO_MAGIC) {
+                    if (g_chip_clear_commits > 0u && g_plain_stable_ticks >= 25u &&
+                        desc[3] >= 0x10000000u && desc[3] < 0x1E000000u && (desc[3] & 3u) == 0u) {
+                        uint32_t *db = (uint32_t *)(unsigned long)desc[3];
+                        for (uint32_t y = 46u; y < 74u; y++) {
+                            memset(db + y * GX9_OSD_STRIDE + 312u, 0, 240u * 4u);
+                        }
+                        __asm__ volatile ("dsb sy" ::: "memory");
+                        g_chip_clear_commits--;
                     }
-                    __asm__ volatile ("dsb sy" ::: "memory");
-                    g_chip_clear_commits--;
-                }
-                if (g_batt_clear_commits > 0u && g_plain_stable_ticks >= 25u &&
-                    desc[3] >= 0x10000000u && desc[3] < 0x1E000000u && (desc[3] & 3u) == 0u) {
-                    uint32_t *db = (uint32_t *)(unsigned long)desc[3];
-                    for (uint32_t y = 46u; y < 72u; y++) {
-                        memset(db + y * GX9_OSD_STRIDE + 716u, 0, 140u * 4u);
+                    if (g_batt_clear_commits > 0u && g_plain_stable_ticks >= 25u &&
+                        desc[3] >= 0x10000000u && desc[3] < 0x1E000000u && (desc[3] & 3u) == 0u) {
+                        uint32_t *db = (uint32_t *)(unsigned long)desc[3];
+                        for (uint32_t y = 46u; y < 72u; y++) {
+                            memset(db + y * GX9_OSD_STRIDE + 716u, 0, 140u * 4u);
+                        }
+                        __asm__ volatile ("dsb sy" ::: "memory");
+                        g_batt_clear_commits--;
                     }
-                    __asm__ volatile ("dsb sy" ::: "memory");
-                    g_batt_clear_commits--;
-                }
-                if (io->nova_hud_pa == NOVA_HUD_PA && g_plain_stable_ticks >= 25u &&
-                    (desc[3] & 3u) == 0u) {
-                    gx9_hud_blend_onto_osd(desc[3]);
+                    if (g_float_clear_commits > 0u && g_plain_stable_ticks >= 25u &&
+                        desc[3] >= 0x10000000u && desc[3] < 0x1E000000u && (desc[3] & 3u) == 0u) {
+                        uint32_t *db = (uint32_t *)(unsigned long)desc[3];
+                        for (uint32_t y = (uint32_t)FL_Y; y < (uint32_t)(FL_Y + FL_H); y++) {
+                            memset(db + y * GX9_OSD_STRIDE + (uint32_t)FL_X, 0, (uint32_t)FL_W * 4u);
+                        }
+                        __asm__ volatile ("dsb sy" ::: "memory");
+                        g_float_clear_commits--;
+                    }
+                    if (g_hud_active_slot != 0u && io->nova_hud_pa != 0u &&
+                        g_plain_stable_ticks >= 25u && (desc[3] & 3u) == 0u) {
+                        gx9_hud_blend_onto_osd(desc[3]);
+                    }
                 }
                 if (cfg.rec_frame2 && p_recording() &&
                     desc[3] >= 0x10000000u && desc[3] < 0x1E000000u && (desc[3] & 3u) == 0u) {
@@ -2507,6 +2606,10 @@ void gx9_awb_lock_changed(void)
     }
 }
 
+void gx9_osd_clean_apply(void);
+void gx9_osd_clean_poll(void);
+void gx9_jpeg_post_sync(void);
+
 typedef struct {
     uint32_t magic;
     int32_t  organic_iq;
@@ -2525,11 +2628,17 @@ typedef struct {
     int32_t  boot_mode;
     int32_t  bw_filter;
     int32_t  reserved0;
+    int32_t  quick_card;
+    int32_t  clean_level;
+    int32_t  compact_hist;
+    int32_t  halation;
+    int32_t  watermark;
 } gx9_ext_cfg_t;
 #define GX9_EXT_MAGIC_V1 0x39584745u /* "EGX9" */
 #define GX9_EXT_MAGIC_V2 0x32584745u /* "EGX2" */
 #define GX9_EXT_MAGIC_V3 0x33584745u /* "EGX3" */
-#define GX9_EXT_MAGIC    0x34584745u /* "EGX4" */
+#define GX9_EXT_MAGIC_V4 0x34584745u /* "EGX4" */
+#define GX9_EXT_MAGIC    0x35584745u /* "EGX5" */
 
 typedef struct {
     int16_t look, lut, look_strength, look_sat, look_colour, lmonod, grain, texture;
@@ -2595,6 +2704,11 @@ static void gx9_ext_fill_struct(gx9_ext_cfg_t *c)
     c->boot_mode       = gx9_boot_mode;
     c->bw_filter       = (gx9_bw_filter >= 0 && gx9_bw_filter <= 4) ? gx9_bw_filter : 0;
     c->reserved0       = 0;
+    c->quick_card      = gx9_quick_card ? 1 : 0;
+    c->clean_level     = gx9_clean_level ? 1 : 0;
+    c->compact_hist    = gx9_compact_hist ? 1 : 0;
+    c->halation        = (gx9_halation >= 0 && gx9_halation <= 3) ? gx9_halation : 0;
+    c->watermark       = (gx9_watermark >= 0 && gx9_watermark <= 4) ? gx9_watermark : 0;
 }
 
 static void gx9_ext_apply_struct(const gx9_ext_cfg_t *c)
@@ -2614,26 +2728,34 @@ static void gx9_ext_apply_struct(const gx9_ext_cfg_t *c)
     gx9_batt_hud        = (c->batt_hud >= 0 && c->batt_hud <= 2) ? c->batt_hud : 0;
     gx9_boot_mode       = c->boot_mode ? 1 : 0;
     gx9_bw_filter       = (c->bw_filter >= 0 && c->bw_filter <= 4) ? c->bw_filter : 0;
+    gx9_quick_card      = c->quick_card ? 1 : 0;
+    gx9_clean_level     = c->clean_level ? 1 : 0;
+    gx9_compact_hist    = c->compact_hist ? 1 : 0;
+    gx9_halation        = (c->halation >= 0 && c->halation <= 3) ? c->halation : 0;
+    gx9_watermark       = (c->watermark >= 0 && c->watermark <= 4) ? c->watermark : 0;
 }
 
 static void gx9_ext_load(void)
 {
     gx9_ext_cfg_t c;
     memset(&c, 0, sizeof(c));
-    c.split_str = 40;
+    c.split_str  = 40;
+    c.quick_card = 1;
+    gx9_quick_card = 1;
     int n = p_file_read("A:\\GX9EXT.CFG", &c, sizeof(c));
-    if (n >= 24 && (c.magic == GX9_EXT_MAGIC || c.magic == GX9_EXT_MAGIC_V3 ||
-                    c.magic == GX9_EXT_MAGIC_V2 || c.magic == GX9_EXT_MAGIC_V1)) {
+    if (n >= 24 && (c.magic == GX9_EXT_MAGIC || c.magic == GX9_EXT_MAGIC_V4 ||
+                    c.magic == GX9_EXT_MAGIC_V3 || c.magic == GX9_EXT_MAGIC_V2 ||
+                    c.magic == GX9_EXT_MAGIC_V1)) {
         gx9_organic_iq  = (c.organic_iq >= 0 && c.organic_iq <= 3) ? c.organic_iq : 0;
         gx9_split_hi    = (c.split_hi >= 0 && c.split_hi <= 6) ? c.split_hi : 0;
         gx9_split_sh    = (c.split_sh >= 0 && c.split_sh <= 6) ? c.split_sh : 0;
         gx9_split_str   = (c.split_str >= 0 && c.split_str <= 100) ? c.split_str : 40;
         gx9_vlog_assist = c.vlog_assist ? 1 : 0;
-        if ((c.magic == GX9_EXT_MAGIC_V2 || c.magic == GX9_EXT_MAGIC_V3 || c.magic == GX9_EXT_MAGIC) && n >= 32) {
+        if (c.magic != GX9_EXT_MAGIC_V1 && n >= 32) {
             gx9_jpeg_hq    = (c.jpeg_hq >= 0 && c.jpeg_hq <= 2) ? c.jpeg_hq : 0;
             gx9_hl_protect = (c.hl_protect >= 0 && c.hl_protect <= 3) ? c.hl_protect : 0;
         }
-        if ((c.magic == GX9_EXT_MAGIC_V3 || c.magic == GX9_EXT_MAGIC) && n >= 60) {
+        if ((c.magic == GX9_EXT_MAGIC_V3 || c.magic == GX9_EXT_MAGIC_V4 || c.magic == GX9_EXT_MAGIC) && n >= 60) {
             gx9_recipe_idx      = (c.recipe_idx >= 0 && c.recipe_idx <= 8) ? c.recipe_idx : 0;
             gx9_comp_guide      = (c.comp_guide >= 0 && c.comp_guide <= 6) ? c.comp_guide : 0;
             gx9_grain_iso_atten = (c.grain_iso_atten >= 0 && c.grain_iso_atten <= 2) ? c.grain_iso_atten : 0;
@@ -2641,6 +2763,9 @@ static void gx9_ext_load(void)
             gx9_ab_mode         = (c.ab_mode >= 0 && c.ab_mode <= 2) ? c.ab_mode : 0;
             gx9_batt_hud        = (c.batt_hud >= 0 && c.batt_hud <= 2) ? c.batt_hud : 0;
             gx9_boot_mode       = c.boot_mode ? 1 : 0;
+        }
+        if ((c.magic == GX9_EXT_MAGIC_V4 || c.magic == GX9_EXT_MAGIC) && n >= 68) {
+            gx9_bw_filter = (c.bw_filter >= 0 && c.bw_filter <= 4) ? c.bw_filter : 0;
         }
         if (c.magic == GX9_EXT_MAGIC && n >= (int)sizeof(c)) {
             gx9_ext_apply_struct(&c);
@@ -2660,11 +2785,18 @@ static void gx9_ext_save(void)
     p_file_write("A:\\GX9EXT.CFG", &c, sizeof(c));
 }
 
-void gx9_ext_changed(void)
+static void gx9_ext_changed_nosave(void)
 {
     g_mix_hash = 0u; /* force 3D LUT rebuild on next tick */
-    gx9_ext_save();
+    gx9_osd_clean_apply();
+    gx9_jpeg_post_sync();
     publish_isp_mbox(g_isp_hook_enabled);
+}
+
+void gx9_ext_changed(void)
+{
+    gx9_ext_changed_nosave();
+    gx9_ext_save();
 }
 
 void gx9_ext_reset_all(void)
@@ -2686,12 +2818,19 @@ void gx9_ext_reset_all(void)
     gx9_batt_hud        = 0;
     gx9_bw_filter       = 0;
     gx9_awb_lock        = 0;
+    gx9_quick_card      = 1;
+    gx9_clean_level     = 0;
+    gx9_compact_hist    = 0;
+    gx9_halation        = 0;
+    gx9_watermark       = 0;
     g_awb_latched       = 0;
     g_hl_delta          = 0;
     g_mix_hash          = 0u;
     g_mix_ready         = 0u;
     p_file_remove("A:\\GX9EXT.CFG");
     grain_off();
+    gx9_osd_clean_apply();
+    gx9_jpeg_post_sync();
     g9_night_poll();
     publish_isp_mbox(g_isp_hook_enabled);
 }
@@ -2711,10 +2850,66 @@ static const gx9_recipe_data_t g_recipe_presets[6] = {
     { 89, 0, 100,  0, 1, 1, 3, 2,  18, -10,   6, 6, 2,  0, { 0, 0, 0,  0, 0, 0, 0, 0}, { 0, 0, 0, 0, 0, 0, 0, 0}, 0,  0,  0, 1, 0, 0,  0, 0 },
 };
 
-static void gx9_apply_recipe_struct(const gx9_recipe_data_t *r, int apply_jhq)
+static int gx9_mix_or_lmonod_active(void);
+static void gx9_rebuild_mix_lut_if_needed(void);
+void feat_lut_select(int lut1);
+
+uint8_t g_gx9_live_switch = 0u;
+
+static void gx9_reset_recipe_overrides(int do_save)
 {
+    if (gx9_recipe_idx != 0 || gx9_bw_filter != 0 || gx9_split_hi != 0 || gx9_split_sh != 0) {
+        gx9_recipe_idx = 0;
+        gx9_bw_filter  = 0;
+        gx9_organic_iq = 0;
+        gx9_split_hi   = 0;
+        gx9_split_sh   = 0;
+        gx9_split_str  = 40;
+        cfg.look_sat    = 0;
+        cfg.look_colour = 0;
+        cfg.lmonod      = 0;
+        cfg.grain       = 0;
+        cfg.texture     = 0;
+        cfg.t_contrast   = 0;
+        cfg.t_shadows    = 0;
+        cfg.t_highlights = 0;
+        cfg.t_black      = 0;
+        cfg.t_white      = 0;
+        cfg.t_mid        = 0;
+        int *cs = &cfg.cm_s0, *ch = &cfg.cm_h0;
+        for (int i = 0; i < 8; i++) {
+            cs[i] = 0;
+            ch[i] = 0;
+        }
+        film_wb_on  = 0;
+        wb_shift_ab = 0;
+        wb_shift_gm = 0;
+        feat_grain_changed();
+        if (do_save) {
+            gx9_ext_changed();
+        } else {
+            gx9_ext_changed_nosave();
+            g_mix_ready = 0u;
+            if (g_grain_hooked || g_still_grain_hooked) grain_off();
+        }
+    }
+}
+
+void gx9_on_film_selected(void)
+{
+    gx9_reset_recipe_overrides(!g_gx9_live_switch);
+}
+
+void gx9_on_lut_selected(void)
+{
+    gx9_reset_recipe_overrides(!g_gx9_live_switch);
+}
+
+static void gx9_apply_recipe_struct_ex(const gx9_recipe_data_t *r, int apply_jhq, int do_save)
+{
+    if (cfg.lut != 0) feat_lut_select(0);
     cfg.look          = (r->look >= 0 && r->look <= look_count()) ? r->look : 0;
-    cfg.lut           = (r->lut >= 0 && r->lut <= n_luts) ? r->lut : 0;
+    cfg.lut           = 0; /* Recipes and Live LUT are mutually exclusive */
     cfg.look_strength = r->look_strength;
     cfg.look_sat      = r->look_sat;
     cfg.look_colour   = r->look_colour;
@@ -2742,7 +2937,25 @@ static void gx9_apply_recipe_struct(const gx9_recipe_data_t *r, int apply_jhq)
     if (apply_jhq) gx9_jpeg_hq = (r->jpeg_hq >= 0 && r->jpeg_hq <= 2) ? r->jpeg_hq : 0;
     feat_apply_look();
     feat_grain_changed();
-    gx9_ext_changed();
+    if (do_save) {
+        gx9_ext_changed();
+    } else {
+        gx9_ext_changed_nosave();
+        if (gx9_mix_or_lmonod_active()) {
+            gx9_rebuild_mix_lut_if_needed();
+            g_mix_ready = 1u;
+        } else {
+            g_mix_ready = 0u;
+        }
+        int gl = g_ab_bypass ? 0 : gx9_effective_grain_level(feat_grain_level());
+        if (gl > 0 && (int)(g_grain_st & 0xfu) != gl) grain_set(gl, 0);
+        else if (gl <= 0 && (g_grain_hooked || g_still_grain_hooked)) grain_off();
+    }
+}
+
+static void gx9_apply_recipe_struct(const gx9_recipe_data_t *r, int apply_jhq)
+{
+    gx9_apply_recipe_struct_ex(r, apply_jhq, 1);
 }
 
 const char *gx9_recipe_name(void)
@@ -2760,6 +2973,45 @@ const char *gx9_recipe_name(void)
     };
     int idx = (gx9_recipe_idx >= 0 && gx9_recipe_idx <= 8) ? gx9_recipe_idx : 0;
     return names[idx];
+}
+
+#include "gx9_osd_clean.inc"
+#include "gx9_jpeg_post.inc"
+
+static uint16_t gx9_current_focal_mm(void)
+{
+    uint32_t lptr = *(volatile uint32_t *)0x06291CD8u;
+    if (lptr >= 0x04000000u && lptr < 0x1E000000u && (lptr & 3u) == 0u) {
+        uint16_t mm = *(volatile uint16_t *)(lptr + 8u);
+        if (mm >= 4u && mm <= 2000u) return mm;
+    }
+    return 20u;
+}
+
+void gx9_recipe_apply_live(void)
+{
+    static const gx9_recipe_data_t neutral = {
+        0, 0, 100, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0,
+        { 0,0,0,0,0,0,0,0 }, { 0,0,0,0,0,0,0,0 },
+        0, 0, 0, 0, 0, 0, 40, 0
+    };
+    if (gx9_recipe_idx <= 0) {
+        gx9_recipe_idx = 0;
+        gx9_bw_filter  = 0;
+        gx9_apply_recipe_struct_ex(&neutral, 0, 0);
+        return;
+    }
+    if (gx9_recipe_idx <= 6) {
+        gx9_apply_recipe_struct_ex(&g_recipe_presets[gx9_recipe_idx - 1], 0, 0);
+        return;
+    }
+    int slot = gx9_recipe_idx - 7;
+    if (slot < 0 || slot > 1 || g_rcp_file.magic != GX9_RCP_MAGIC || !g_rcp_file.valid[slot]) {
+        gx9_apply_recipe_struct_ex(&neutral, 0, 0);
+        return;
+    }
+    gx9_apply_recipe_struct_ex(&g_rcp_file.slot[slot], 1, 0);
 }
 
 void gx9_recipe_apply(void)
@@ -2845,6 +3097,8 @@ static void gx9_boot_apply(void)
     g9_afscope_apply(0);
     if (cfg.g9_night_lcd || cfg.g9_night_evf) g9_night_apply(0);
     feat_grain_changed();
+    gx9_osd_clean_apply();
+    gx9_jpeg_post_sync();
     g_mix_hash = 0u;
     publish_isp_mbox(g_isp_hook_enabled);
 }
@@ -3214,12 +3468,14 @@ static void gx9_touch_dispatch_hook(const uint16_t *ev)
     dbg[2] = ((uint32_t)(st & 0xffu) << 24) | ((uint32_t)(x & 0xfffu) << 12) | (uint32_t)(y & 0xfffu);
 
     int mine = menu_is_open();
+    int fl_open = (!mine && gx9_float_is_open());
+    int own = mine || fl_open;
     if (!mine && gx9_screen_lock) {
         g_tp_fw_down = 0u;
         g_tp_nova_hold = 0u;
         return;
     }
-    if (g_tp_fw_down || (!mine && !g_tp_nova_hold)) {
+    if (g_tp_fw_down || (!own && !g_tp_nova_hold)) {
         if (st == 1u || st == 3u) g_tp_fw_down = 1u;
         else if (st == 2u)        g_tp_fw_down = 0u;
         GX9_TOUCH_DISPATCH(ev);
@@ -3228,12 +3484,19 @@ static void gx9_touch_dispatch_hook(const uint16_t *ev)
 
     /* NOVA owns this touch sequence until release (st == 2) */
     dbg[1]++;
-    if (mine && (st == 1u || st == 2u || st == 3u)) {
-        /* Full-screen 640x480 touch panel -> 720x480 NOVA UI (x * 9 / 8) */
-        int nx = (int)x + ((int)x >> 3);
-        int ny = (int)y;
-        if (nx < 0) nx = 0;
-        if (nx >= SCR_W) nx = SCR_W - 1;
+    if (own && (st == 1u || st == 2u || st == 3u)) {
+        int nx, ny = (int)y;
+        if (mine) {
+            /* Full-screen 640x480 touch panel -> 720x480 NOVA UI (x * 9 / 8) */
+            nx = (int)x + ((int)x >> 3);
+            if (nx < 0) nx = 0;
+            if (nx >= SCR_W) nx = SCR_W - 1;
+        } else {
+            /* Floating card uses 864x480 OSD space (x * 27 / 20) */
+            nx = ((int)x * 27) / 20;
+            if (nx < 0) nx = 0;
+            if (nx >= (int)GX9_OSD_W) nx = (int)GX9_OSD_W - 1;
+        }
         if (ny < 0) ny = 0;
         if (ny >= SCR_H) ny = SCR_H - 1;
         uint8_t next = (uint8_t)((g_tp_head + 1u) & 15u);
@@ -3391,7 +3654,15 @@ static void render_and_flip(void)
     /* Clear nova_hud_pa BEFORE rendering into shared 0x0ED20000 scratch buffer
      * so AVIO display task never blends stale menu pixels on menu_close() transition! */
     volatile nova_io_mbox_t *io = (volatile nova_io_mbox_t *)NOVA_IO_MBOX_PA;
+    g_hud_active_slot = 0u;
+    g_last_hud_hash = 0u;
     io->nova_hud_pa = 0u;
+    g_hud_need_full_clear[0] = 1u;
+    g_hud_need_full_clear[1] = 1u;
+    if (g_hud_fb1_touched) {
+        dcache_clean_inval_range(HUD_CACHED_1, GX9_OSD_W * GX9_OSD_H * 4u);
+        g_hud_fb1_touched = 0u;
+    }
     __asm__ volatile ("dsb sy" ::: "memory");
 
     /* Single full-frame pass into cached alias 0x0ED20000 (L1+L2 cached!)
@@ -3501,7 +3772,7 @@ void nova_tick(uint32_t *key_status)
     }
     uint32_t combo_bit = (eff_combo == 1) ? K_DISP :
                          (eff_combo == 2) ? K_FN1  : K_MENU;
-    if (!menu_is_open() && (keys & combo_bit) && g_fn_cooldown == 0u) {
+    if (!menu_is_open() && !gx9_float_is_open() && (keys & combo_bit) && g_fn_cooldown == 0u) {
         if (++g_hold_cnt == 60u) {
             g_fn_cooldown = 35u;
             if (gx9_screen_lock) {
@@ -3553,7 +3824,7 @@ void nova_tick(uint32_t *key_status)
     uint8_t want_ab = 0u;
     uint32_t ab_bit = (gx9_ab_mode == 1) ? K_DISP :
                       (gx9_ab_mode == 2) ? K_FN1  : 0u;
-    if (!is_open && !gx9_screen_lock && p_plain_shooting() && ab_bit != 0u) {
+    if (!is_open && !gx9_screen_lock && !gx9_float_is_open() && p_plain_shooting() && ab_bit != 0u) {
         if (keys & ab_bit) {
             g_ab_tap_ticks = 0u;
             if (key_status) *key_status &= ~ab_bit;
@@ -3586,6 +3857,13 @@ void nova_tick(uint32_t *key_status)
         if (!is_open && g_plain_stable_ticks >= 25u) update_closed_hud(1);
     }
 
+    /* Live-view Smoked-Glass Quick Film/LUT Floating Card (hold AF/AE LOCK) */
+    static uint8_t  g_float_prev_open = 0;
+    static uint32_t g_float_prev_hash = 0;
+    if (!is_open) {
+        gx9_float_tick(key_status);
+    }
+
     /* Phase 2: Drain real-HW native touchscreen events intercepted at 0x03F6D3E8 */
     volatile nova_io_mbox_t *io = (volatile nova_io_mbox_t *)NOVA_IO_MBOX_PA;
     if (g_gx9_touch_hooked) {
@@ -3594,37 +3872,48 @@ void nova_tick(uint32_t *key_status)
             uint32_t ev = g_tp_q[g_tp_tail];
             __asm__ volatile ("dmb ish" ::: "memory");
             g_tp_tail = (uint8_t)((g_tp_tail + 1u) & 15u);
+            int st = (int)((ev >> 24) & 3u);
+            int nx = (int)((ev >> 12) & 0xfffu);
+            int ny = (int)(ev & 0xfffu);
             if (is_open) {
-                int st = (int)((ev >> 24) & 3u);
-                int nx = (int)((ev >> 12) & 0xfffu);
-                int ny = (int)(ev & 0xfffu);
                 menu_touch(nx, ny, st);
                 g_need_redraw = 1u;
+            } else if (gx9_float_is_open()) {
+                gx9_float_touch(nx, ny, st);
             }
         }
     } else {
         /* Fallback: QEMU mailbox touch forwarding */
-        io->nova_owns_touch = is_open ? 1u : 0u;
-        if (is_open && io->magic == NOVA_IO_MAGIC && io->tp_seq != g_last_tp_seq) {
+        int fl_own = (!is_open && gx9_float_is_open());
+        io->nova_owns_touch = (is_open || fl_own) ? 1u : 0u;
+        if ((is_open || fl_own) && io->magic == NOVA_IO_MAGIC && io->tp_seq != g_last_tp_seq) {
             g_last_tp_seq = io->tp_seq;
-            int nx = ((int)io->tp_x * 5) / 6;
-            int ny = (int)io->tp_y;
-            if (nx < 0) nx = 0;
-            if (nx >= SCR_W) nx = SCR_W - 1;
-            if (ny < 0) ny = 0;
-            if (ny >= SCR_H) ny = SCR_H - 1;
             uint8_t down = io->tp_down;
-            if (down && !g_tp_was_down) {
-                menu_touch(nx, ny, 1); /* press */
-                g_need_redraw = 1u;
-            } else if (!down && g_tp_was_down) {
-                menu_touch(nx, ny, 2); /* release */
-                g_need_redraw = 1u;
-            } else if (down && g_tp_was_down) {
-                menu_touch(nx, ny, 3); /* drag/move */
-                g_need_redraw = 1u;
-            }
+            int st = 0;
+            if (down && !g_tp_was_down) st = 1;
+            else if (!down && g_tp_was_down) st = 2;
+            else if (down && g_tp_was_down) st = 3;
             g_tp_was_down = down;
+            if (st != 0) {
+                if (is_open) {
+                    int nx = ((int)io->tp_x * 5) / 6;
+                    int ny = (int)io->tp_y;
+                    if (nx < 0) nx = 0;
+                    if (nx >= SCR_W) nx = SCR_W - 1;
+                    if (ny < 0) ny = 0;
+                    if (ny >= SCR_H) ny = SCR_H - 1;
+                    menu_touch(nx, ny, st);
+                    g_need_redraw = 1u;
+                } else {
+                    int nx = (int)io->tp_x;
+                    int ny = (int)io->tp_y;
+                    if (nx < 0) nx = 0;
+                    if (nx >= (int)GX9_OSD_W) nx = (int)GX9_OSD_W - 1;
+                    if (ny < 0) ny = 0;
+                    if (ny >= SCR_H) ny = SCR_H - 1;
+                    gx9_float_touch(nx, ny, st);
+                }
+            }
         }
     }
 
@@ -3651,12 +3940,23 @@ void nova_tick(uint32_t *key_status)
         io2->nova_osd_pa = 0u;
         g_was_open = 0;
         if (g_plain_stable_ticks >= 25u) update_closed_hud(1);
-        else io2->nova_hud_pa = 0u;
+        else {
+            g_hud_active_slot = 0u;
+            g_last_hud_hash = 0u;
+            io2->nova_hud_pa = 0u;
+        }
         return;
     }
     g_was_open = (uint8_t)is_open;
 
     if (!is_open) {
+        uint8_t  fl_now  = (uint8_t)gx9_float_is_open();
+        uint32_t fl_hash = fl_now ? gx9_float_state_hash() : 0u;
+        if (fl_now != g_float_prev_open || (fl_now && fl_hash != g_float_prev_hash)) {
+            g_float_prev_open = fl_now;
+            g_float_prev_hash = fl_hash;
+            if (g_plain_stable_ticks >= 25u) update_closed_hud(1);
+        }
         if ((g_tick_cnt % 15u) == 0u) {
             if (g_plain_stable_ticks >= 25u) update_closed_hud(0);
             if (gx9_mix_or_lmonod_active()) { gx9_rebuild_mix_lut_if_needed(); g_mix_ready = 1u; }
@@ -3665,6 +3965,8 @@ void nova_tick(uint32_t *key_status)
             g9_night_poll();
             ecm_poll();
             gx9_hl_poll();
+            gx9_osd_clean_poll();
+            gx9_jpeg_post_sync();
             gx9_og_poll();
             gx9_br4k_poll();
             gx9_vq_poll();
@@ -3677,6 +3979,7 @@ void nova_tick(uint32_t *key_status)
         { int gl = g_ab_bypass ? 0 : gx9_effective_grain_level(feat_grain_level()); if (gl > 0 && (int)(g_grain_st & 0xfu) != gl) grain_set(gl, 0); else if (gl <= 0 && (g_grain_hooked || g_still_grain_hooked)) grain_off(); }
         g9_night_poll();
         ecm_poll();
+        gx9_jpeg_post_sync();
         gx9_og_poll();
         gx9_br4k_poll();
         gx9_vq_poll();

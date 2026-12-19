@@ -253,6 +253,7 @@ All camera buttons, rotary dials, mode dial, focus lever, and the capacitive tou
 | **`R`** or **`Tab`** | Movie Record (`●`) |
 | **`E`** | Exposure Compensation button (`+/-`) |
 | **`I`** | `Fn1` / LVF |
+| **`G`** | `AF/AE LOCK` (Short-press AF/AE lock; hold ~0.4s in Live View to open Quick Film/LUT Floating Card) |
 | **`,` / `.`** | Rear Rotary Dial (`-` / `+`) |
 | **`;` / `'`** | Front Rotary Dial (`-` / `+`) |
 | **`1`–`9`, `0`** or **`[` / `]`** | Top Mode Dial (`P / A / S / M / Creative Video / C1 / C2 ...`) |
