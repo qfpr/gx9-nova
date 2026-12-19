@@ -66,6 +66,7 @@
 | [docs/zh/FEATURES_AND_CHANGES.md](docs/zh/FEATURES_AND_CHANGES.md) | 全部 7 个菜单页逐项功能清单 + 相对原版 GX80 NOVA 的移除/精简/改名对照表 |
 | [docs/zh/EMULATOR.md](docs/zh/EMULATOR.md) | GX9 QEMU 硬件级仿真器原理详解、**macOS / Linux / Windows 编译与启动指南**及完整键盘/鼠标交互键位表 |
 | [docs/zh/ANDROID_LOADER.md](docs/zh/ANDROID_LOADER.md) | 独立安卓 USB-OTG 引导器 App 安装、使用与源码编译指南 |
+| [docs/zh/DESKTOP_LOADER.md](docs/zh/DESKTOP_LOADER.md) | 全平台桌面端独立引导器指南（**macOS 通用版、Windows Zadig 6 步教程、Linux 静态版**与命令行参数） |
 | [docs/zh/ROADMAP.md](docs/zh/ROADMAP.md) | GX9 功能开发路线图与三梯队落地进度 |
 
 ---
@@ -154,6 +155,7 @@
    - **方式 B（macOS Apple Silicon + Intel 通用版）**：下载 `gx9-nova-loader-macos-universal`，首次赋予执行权限（`chmod +x gx9-nova-loader-macos-universal`）后运行 `./gx9-nova-loader-macos-universal`（原生 IOKit 直连，无需 Homebrew/libusb）。
    - **方式 C（Windows x64）**：下载 `gx9-nova-loader-windows-x64.exe` 直接双击即可一键注入（Windows 首次使用需用 [Zadig](https://zadig.akeo.ie/) 将 `VID 04DA / PID 2370` 绑定一次 `WinUSB` 驱动）。
    - **方式 D（Linux `x64 / arm64` 静态版）**：下载 `gx9-nova-loader-linux-x64`（或 `linux-arm64`），`chmod +x` 后运行 `sudo ./gx9-nova-loader-linux-x64`（或配置 `04da:2370` udev 规则免 sudo）。
+   - *（完整桌面端教程——含 macOS 解除下载拦截、Windows Zadig 6 步图解式步骤、Linux udev 规则与全部命令行参数，请看 [docs/zh/DESKTOP_LOADER.md](docs/zh/DESKTOP_LOADER.md)）*
    - **方式 E（Python 开发者脚本）**：
      ```bash
      DYLD_LIBRARY_PATH=/opt/homebrew/lib python3 tools/gx9_ram_inject.py --inject

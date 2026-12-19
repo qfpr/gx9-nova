@@ -67,6 +67,7 @@
 | [docs/FEATURES_AND_CHANGES.md](docs/FEATURES_AND_CHANGES.md) | Complete menu-by-menu feature list (all 7 tabs) + every feature removed or simplified from upstream GX80 NOVA |
 | [docs/EMULATOR.md](docs/EMULATOR.md) | Deep dive into how the GX9 QEMU Virtual Camera simulates real DC-GX9 hardware + build & run guides for **macOS, Linux, and Windows** |
 | [docs/ANDROID_LOADER.md](docs/ANDROID_LOADER.md) | Installing, using, and building the standalone Android USB-OTG Loader APK |
+| [docs/DESKTOP_LOADER.md](docs/DESKTOP_LOADER.md) | Step-by-step guide for standalone **macOS Universal, Windows x64 (Zadig WinUSB), and Linux** RAM loaders |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Feature implementation roadmap (Tier 1, Tier 2, Tier 3 status) |
 
 ---
@@ -175,6 +176,7 @@ Safely eject the SD card and insert it into the GX9.
    - **Option B — macOS (Apple Silicon & Intel Universal)**: Download `gx9-nova-loader-macos-universal`, make executable once (`chmod +x gx9-nova-loader-macos-universal`), and run `./gx9-nova-loader-macos-universal` (native IOKit — no Homebrew or `libusb` needed).
    - **Option C — Windows (x64)**: Download `gx9-nova-loader-windows-x64.exe` and double-click to inject (first-time Windows setup: bind `WinUSB` to `VID 04DA / PID 2370` once using [Zadig](https://zadig.akeo.ie/)).
    - **Option D — Linux (`x86_64` / `arm64` Static Binary)**: Download `gx9-nova-loader-linux-x64` (or `linux-arm64`), `chmod +x`, and run `sudo ./gx9-nova-loader-linux-x64` (or add a `04da:2370` udev rule).
+   - *(Full desktop guide with macOS Gatekeeper unlock, 6-step Windows Zadig setup, Linux udev rule & CLI flags: [docs/DESKTOP_LOADER.md](docs/DESKTOP_LOADER.md))*
    - **Option E — Python Developer Script**:
      ```bash
      DYLD_LIBRARY_PATH=/opt/homebrew/lib python3 tools/gx9_ram_inject.py --inject
