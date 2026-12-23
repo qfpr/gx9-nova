@@ -49,6 +49,7 @@ Legend: `✅ Implemented` | `🟡 In Progress` | `⬜ Planned` | `⏸️ Deferre
 | 8 | **Live-View Smoked-Glass Quick Film/LUT Floating Card** | ✅ Done | Hold `AF/AE LOCK` (`G` in QEMU) for tear-free double-buffered card (`DISP.`/`Fn1`/touch tab switch, strict 3-way mutual exclusion, dials/touch slider) |
 | 9 | **Minimal Native Level Gauge & Compact Half-Height Histogram** | ✅ Done | `Overlays → Clean level gauge / Compact histogram`; FNV-1a verified `postboot1` halfword patches, 100% reversible |
 | 10 | **MP4 FHD 60p/50p Bitrate Unlock (`42M`)** | ✅ Done | `Video → FHD 60p bitrate`; patches `0x043601E8` / `0x0436025C` to smooth 42 Mbps (`cls=1`, H.264 Level 4.2) |
+| 11 | **In-Camera Hardware Digital ND (`ND2 / ND4 / ND6 / ND8`)** | ✅ Done (V1.0.1) | `Exposure → Digital ND / ND alignment`; Venus `M5` linear hardware accumulator (`N+1` capture skipping Frame 1 $\to$ `2/4/6/8` merge), AVIO gamma dimming, `1/1` iris hold, single shutter click, 8-petal HUD, `2:1` anisotropic 12-zone + 2D medoid alignment, and `1.6875 MHz` gyro/O.I.S. foreground-motion veto — see [DIGITAL_ND.md](DIGITAL_ND.md) |
 
 ---
 

@@ -19,6 +19,8 @@ cp "$WS/nova/build_nova.sh" \
    "$WS/nova/mk_nova_sdcard.py" \
    "$WS/nova/patch_gx9_loader.py" \
    "$WS/nova/run_nova.sh" \
+   "$WS/tools/"*gx9_nd*.py \
+   "$WS/tools/"*gx9_is*.py \
    "$HERE/tools/"
 
 echo "==> Syncing Android USB-OTG Loader App..."

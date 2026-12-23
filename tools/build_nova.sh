@@ -8,6 +8,12 @@ set -e
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 NOVA="$HERE/nova-zh-cn/developer"
 OUT="$HERE/_build/gx9_nova"
+if [ "${GX9_IS_TEST:-0}" = 1 ]; then
+  export GX9_ND_TEST=1
+  OUT="$HERE/_build/gx9_is_test"
+elif [ "${GX9_ND_TEST:-0}" = 1 ]; then
+  OUT="$HERE/_build/gx9_nd_test"
+fi
 OBJ="$OUT/obj"
 mkdir -p "$OUT" "$OBJ"
 
@@ -50,6 +56,11 @@ NFLAGS=(
   -I"$NOVA/cn/src"
   -I"$NOVA/src"
 )
+# The R15 feature guard also enables Digital ND in the regular V1.0.1 build.
+NFLAGS+=(-DGX9_ND_TEST)
+if [ "${GX9_IS_TEST:-0}" = 1 ]; then
+  NFLAGS+=(-DGX9_IS_TEST)
+fi
 
 SRCS=(
   "$HERE/nova/gx9_plat.c"
@@ -153,7 +164,7 @@ PYEOF
     # GX9-native imaging extensions (Organic IQ, Split Toning, V-Log View Assist)
     # without touching nova-zh-cn/.
     python3 - <<'PYEOF' "$src" "$OBJ/pages_gx9.c"
-import sys
+import os, sys
 s = open(sys.argv[1]).read()
 drop = (
     '{"Hidden quality",',
@@ -363,7 +374,10 @@ s = s.replace(
     1,
 )
 assert '#define NOVA_VERSION "slim 1"' in s
-s = s.replace('#define NOVA_VERSION "slim 1"', '#define NOVA_VERSION "GX9 V1.0"', 1)
+is_test = os.environ.get('GX9_IS_TEST') == '1'
+nd_test = os.environ.get('GX9_ND_TEST') == '1'
+version = 'GX9 IS T01' if is_test else 'GX9 ND R15' if nd_test else 'GX9 V1.0.1'
+s = s.replace('#define NOVA_VERSION "slim 1"', f'#define NOVA_VERSION "{version}"', 1)
 assert 'return "1.2 + loader v6";' in s
 s = s.replace('return "1.2 + loader v6";', 'return "DC-GX9 V1.5";', 1)
 s = s.replace('{"Off", "4:3 24p"}', '{"Off", "4:3 30p"}', 1)
@@ -386,7 +400,20 @@ anchor_ecm = '{"Exposure comp. in M",'
 assert anchor_ecm in s
 idx = s.index("\n", s.index(anchor_ecm)) + 1
 hl_row = ' {"\\xe9\\xab\\x98\\xe5\\x85\\x89\\xe4\\xbf\\x9d\\xe6\\x8a\\xa4", IT_CHOICE, FL_NEW, IC_EXPOSURE, &gx9_hl_protect, GX9_HL, N(GX9_HL), 0,0,0,0, gx9_ext_ui_changed, 0, "\\xe5\\xae\\x9e\\xe6\\x97\\xb6\\xe7\\x9b\\x91\\xe6\\xb5\\x8b\\xe9\\xab\\x98\\xe5\\x85\\x89\\xe8\\xbf\\x87\\xe6\\x9b\\x9d\\xe5\\xb9\\xb6\\xe8\\x87\\xaa\\xe5\\x8a\\xa8\\xe5\\xbe\\xae\\xe9\\x99\\x8d\\xe6\\x9b\\x9d\\xe5\\x85\\x89\\xe8\\xa1\\xa5\\xe5\\x81\\xbf\\xef\\xbc\\x8c\\xe4\\xbf\\x9d\\xe6\\x8a\\xa4\\xe9\\xab\\x98\\xe5\\x85\\x89\\xe7\\xbb\\x86\\xe8\\x8a\\x82", 0},\n'
+nd_flag = 'FL_EXP' if is_test or nd_test else 'FL_NEW'
+hl_row += ' {"数字 ND", IT_CHOICE, ' + nd_flag + ', IC_EXPOSURE, &gx9_nd_choice, GX9_ND, N(GX9_ND), 0,0,0,0, gx9_nd_changed, 0, "固定帧数，请保持稳定", 0},\n'
+nd_hint = '背景优先仅限 ND8 4:3 L' if is_test else '背景优先 4:3 L'
+hl_row += ' {"ND 对齐", IT_CHOICE, ' + nd_flag + ', IC_EXPOSURE, &gx9_nd_align_mode, GX9_ND_ALIGN, N(GX9_ND_ALIGN), 0,0,0,0, 0, 0, "' + nd_hint + '", 0},\n'
+gx9_nd_defs = """
+extern int gx9_nd_choice;
+extern int gx9_nd_align_mode;
+extern void gx9_nd_select(void);
+static const char *const GX9_ND[] = {"关闭", "ND2", "ND4", "ND6", "ND8"};
+static const char *const GX9_ND_ALIGN[] = {"手持", "三脚架", "背景优先"};
+static void gx9_nd_changed(item *it) { (void)it; gx9_nd_select(); }
+"""
 s = s[:idx] + hl_row + s[idx:]
+s = s.replace('extern int gx9_organic_iq,', gx9_nd_defs + 'extern int gx9_organic_iq,', 1)
 
 s = s.replace("feat_reset_all(); theme_changed(0);", "{ extern void gx9_ext_reset_all(void); feat_reset_all(); gx9_ext_reset_all(); } theme_changed(0);", 1)
 open(sys.argv[2], "w").write(s)
@@ -638,6 +665,20 @@ zh2en = {
     "相机 28M": "Camera 28M",
     "解锁 MP4 FHD 60p/50p 至 42M（流畅不掉帧，画质优于原厂 28M）": "Unlock MP4 FHD 60p/50p bitrate to 42M (smooth, zero dropped frames)",
 }
+zh2en.update({
+    "数字 ND": "Digital ND",
+    "固定帧数，请保持稳定": "Fixed frame count. Hold steady.",
+    "ND 对齐": "ND alignment",
+    "手持": "Handheld",
+    "三脚架": "Tripod",
+    "背景优先": "Background",
+    "请保持稳定": "Hold steady",
+    "A 档单拍 JPEG 或 SCN 17，数字为目标帧数": "A single JPEG or SCN 17. Number is the target frame count.",
+})
+if os.environ.get("GX9_IS_TEST") == "1":
+    zh2en["背景优先仅限 ND8 4:3 L"] = "Background requires ND8 4:3 L"
+else:
+    zh2en["背景优先 4:3 L"] = "Background requires 4:3 L"
 def _fnv(b):
     h = 0x811c9dc5
     for c in b:
@@ -707,7 +748,8 @@ PYEOF
 done
 wait
 
-python3 "$HERE/nova/link_flat.py" 0x00800000 "$OUT/GX9LDR.BIN" "${OBJS[@]}"
+python3 "$HERE/nova/link_flat.py" 0x00800000 "$OUT/GX9LDR.BIN" "${OBJS[@]}" > "$OBJ/nova.map"
+cat "$OBJ/nova.map"
 
 # Safety gate: fail build if any GX80 V1.2 hardcoded function pointer leaks into GX9LDR.BIN
 python3 -c '
@@ -726,7 +768,7 @@ print("  [Safety Gate] Verified 0 GX80 hardcoded function pointers in GX9LDR.BIN
 ' "$OUT/GX9LDR.BIN"
 
 # Glyph Safety Gate: fail build if any injected CJK char is missing from NOVAZH.BIN (+ resident glyphs)
-python3 - <<'PYEOF' "$OUT/NOVAZH.BIN" "$OBJ/cn_hooks_gx9.c" "$OBJ/pages_gx9.c" "$OBJ/feat_gx9.c" "$HERE/nova/gx9_plat.c" "$HERE/nova/gx9_float_card.inc" "$HERE/nova/gx9_osd_clean.inc"
+python3 - <<'PYEOF' "$OUT/NOVAZH.BIN" "$OBJ/cn_hooks_gx9.c" "$OBJ/pages_gx9.c" "$OBJ/feat_gx9.c" "$HERE/nova/gx9_plat.c" "$HERE/nova/gx9_float_card.inc" "$HERE/nova/gx9_osd_clean.inc" "$HERE/nova/gx9_nd_progress.inc"
 import codecs, re, struct, sys
 
 zh = open(sys.argv[1], "rb").read()
@@ -755,6 +797,23 @@ if missing:
     sys.exit("FATAL: Missing CJK glyph(s) in NOVAZH.BIN: " + detail)
 print("  [Glyph Safety Gate] Verified 100% CJK glyph coverage in NOVAZH.BIN")
 PYEOF
+
+python3 -B "$HERE/tools/check_gx9_nd.py"
+python3 -B "$HERE/tools/check_gx9_nd_aperture.py"
+python3 -B "$HERE/tools/check_gx9_nd_iris.py"
+python3 -B "$HERE/tools/check_gx9_nd_frames.py"
+python3 -B "$HERE/tools/check_gx9_nd_merge.py"
+python3 -B "$HERE/tools/check_gx9_nd_audio.py"
+python3 -B "$HERE/tools/check_gx9_nd_progress.py"
+if [ "${GX9_ND_TEST:-0}" = 1 ]; then
+  if [ "${GX9_IS_TEST:-0}" = 1 ]; then
+    python3 -B "$HERE/tools/check_gx9_is.py"
+    echo "==> Local IS telemetry build: $OUT/GX9LDR.BIN"
+    exit 0
+  fi
+  echo "==> Local digital ND build (A / SCN 17): $OUT/GX9LDR.BIN"
+  exit 0
+fi
 
 echo "==> [4/5] Patching copy of GX9 V1.5 program.bin + NAND flash..."
 python3 "$HERE/nova/patch_gx9_loader.py" \

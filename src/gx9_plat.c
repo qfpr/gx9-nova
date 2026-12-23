@@ -1867,6 +1867,10 @@ static uint16_t g_night_fw_sat = 0x40u;
 static uint8_t  g_night_sat_forced = 0; /* 1=night luma(0), 2=vlog assist(1.375x) */
 extern int gx9_vlog_assist;
 
+#ifdef GX9_ND_TEST
+#include "gx9_nd.inc"
+#endif
+
 static void gx9_mtx_build_ch(uint32_t *w, uint32_t inc)
 {
     uint32_t pair = inc | (inc << 16);
@@ -1973,6 +1977,10 @@ int  g9_night_apply(int a)
     }
 
     g_night_on = (uint8_t)lv;
+#ifdef GX9_ND_TEST
+    g_nd_mtx_on = 0;
+    g_vlog_mtx_on = 0;
+#endif
     gx9_mtx_write_table(0);
     gx9_night_sat_update();
 
@@ -1998,7 +2006,17 @@ void g9_night_poll(void)
     int want_vlog = (!g_night_on && !g_ab_bypass && gx9_vlog_assist &&
                      (cfg.look == 95 || cfg.look == 96 ||
                       (GX9_PHOTO_STYLE == 0x0fu && !cfg.look && !cfg.lut))) ? 1 : 0;
+#ifdef GX9_ND_TEST
+    int want_nd = gx9_nd_preview();
+    if (want_nd) want_vlog = 0;
+    if (g_nd_mtx_on && !want_nd) {
+        g_nd_mtx_on = 0;
+        if (!g_night_on && !want_vlog) gx9_mtx_write_table(1);
+    }
+    if ((want_nd && want_nd != g_nd_mtx_on) || (want_vlog && !g_vlog_mtx_on)) {
+#else
     if (want_vlog && !g_vlog_mtx_on) {
+#endif
         if (!g_night_have_orig) {
             volatile uint32_t *tab = (volatile uint32_t *)GX9_MTX_TABLE;
             for (uint32_t i = 0; i < GX9_MTX_WORDS; i++) {
@@ -2008,11 +2026,21 @@ void g9_night_poll(void)
             g_night_have_orig = 1u;
         }
         for (uint32_t out = 0; out < 2u; out++) {
+#ifdef GX9_ND_TEST
+            if (want_nd) {
+                for (uint32_t ch = 0; ch < GX9_MTX_WORDS; ch += 11u)
+                    gx9_nd_channel(&g_night_want[out][ch], out, ch, want_nd);
+                continue;
+            }
+#endif
             gx9_mtx_build_vlog709(&g_night_want[out][0]);
             gx9_mtx_build_vlog709(&g_night_want[out][11]);
             gx9_mtx_build_vlog709(&g_night_want[out][22]);
         }
-        g_vlog_mtx_on = 1u;
+        g_vlog_mtx_on = (uint8_t)want_vlog;
+#ifdef GX9_ND_TEST
+        g_nd_mtx_on = (uint8_t)want_nd;
+#endif
         gx9_mtx_write_table(0);
         gx9_night_sat_update();
     } else if (!want_vlog && g_vlog_mtx_on) {
@@ -2020,7 +2048,11 @@ void g9_night_poll(void)
         if (!g_night_on && g_night_have_orig) gx9_mtx_write_table(1);
         gx9_night_sat_update();
     }
-    if (!g_night_on && !g_vlog_mtx_on) return;
+    if (!g_night_on && !g_vlog_mtx_on
+#ifdef GX9_ND_TEST
+        && !g_nd_mtx_on
+#endif
+    ) return;
     gx9_night_sat_update();
     uint32_t act = *(volatile uint32_t *)GX9_MTX_OUT;
     if (act > 1u) return;
@@ -2222,6 +2254,12 @@ static void update_closed_hud(int force);
 
 static uint8_t g_prev_batt_hud_on = 0;
 static uint8_t g_batt_clear_commits = 0;
+#ifdef GX9_ND_TEST
+enum { ND_X = 118, ND_Y = 46, ND_W = 68, ND_H = 26 };
+static uint8_t g_prev_nd_frames;
+static volatile uint8_t g_nd_clear_commits;
+#include "gx9_nd_progress.inc"
+#endif
 
 /* Render NOVA's closed-menu Overlays (cinema frame guides, outer dim, safe area,
  * composition guides, battery HUD, film status chip) into transparent 864x480 RGBA buffer @ NOVA_HUD_PA. */
@@ -2262,6 +2300,12 @@ static void update_closed_hud(int force)
     int has_any = fl_open || (chip_kind != 0) || (batt_on != 0) || (gkind != 0) ||
                   (cfg.safe == 1 || cfg.safe == 2) ||
                   (gx9_comp_guide > 0) || (cfg.rec_frame2 && p_recording());
+#ifdef GX9_ND_TEST
+    int nd_frames = gx9_nd_preview();
+    if (g_prev_nd_frames && g_prev_nd_frames != nd_frames) g_nd_clear_commits = 8u;
+    g_prev_nd_frames = (uint8_t)nd_frames;
+    if (nd_frames) has_any = 1;
+#endif
 
     if (!has_any) {
         if (g_hud_active_slot != 0u || io->nova_hud_pa != 0u) {
@@ -2283,6 +2327,9 @@ static void update_closed_hud(int force)
         h = h * 33u ^ (uint32_t)batt_on ^ ((uint32_t)(batt_pct & 0xff) << 4) ^ ((uint32_t)((batt_mv + 5) / 10) << 12);
     }
     if (fl_open) h = h * 33u ^ gx9_float_state_hash();
+#ifdef GX9_ND_TEST
+    if (nd_frames) h = h * 33u ^ (uint32_t)nd_frames;
+#endif
     for (int i = 0; chip_txt[i]; i++) h = h * 33u ^ (uint8_t)chip_txt[i];
     if (!force && h == g_last_hud_hash && g_hud_active_slot != 0u && io->nova_hud_pa != 0u) {
         return;
@@ -2328,6 +2375,14 @@ static void update_closed_hud(int force)
         if (46u  < by0) by0 = 46u;
         if (72u  > by1) by1 = 72u;
     }
+#ifdef GX9_ND_TEST
+    if (nd_frames) {
+        if (ND_X < bx0) bx0 = ND_X;
+        if (ND_X + ND_W > bx1) bx1 = ND_X + ND_W;
+        if (ND_Y < by0) by0 = ND_Y;
+        if (ND_Y + ND_H > by1) by1 = ND_Y + ND_H;
+    }
+#endif
     if (bx0 >= bx1 || by0 >= by1) { bx0 = 312u; bx1 = 552u; by0 = 46u; by1 = 74u; }
 
     /* 1. Cinema frame guide lines + outer darkening over 4:3 Live View (x=112..752) */
@@ -2427,6 +2482,27 @@ static void update_closed_hud(int force)
             }
         }
     }
+
+#ifdef GX9_ND_TEST
+    /* Same live-view gate as the ND display matrix. The number is a frame count. */
+    if (nd_frames) {
+        char label[] = { 'N', 'D', (char)('0' + nd_frames), 0 };
+        memset(g_chip_spr, 0, ND_W * ND_H * sizeof(u32));
+        g_target(g_chip_spr, 0, 0, ND_W, ND_H, ND_W);
+        g_clip(0, 0, ND_W, ND_H);
+        g_rrect(0, 1, ND_W, 24, 12, RGBA(16, 16, 19, 215));
+        g_rrect(8, 9, 8, 8, 4, RGB(64, 204, 255));
+        g_textb(&F_MDB, 22, 20, label, RGB(242, 242, 246), 0);
+        g_noclip();
+        for (int j = 0; j < ND_H; j++) {
+            uint32_t *row = fb + (ND_Y + j) * GX9_OSD_W + ND_X;
+            for (int i = 0; i < ND_W; i++) {
+                u32 c = g_chip_spr[j * ND_W + i];
+                if (c >> 24) row[i] = argb_to_rgba(c);
+            }
+        }
+    }
+#endif
 
     /* 3c. Smoked-glass Quick Film/LUT Floating Card (24..310, y=56..412) */
     if (fl_open) {
@@ -2532,6 +2608,19 @@ static void gx9_avio_commit_hook(uint32_t *desc)
                         __asm__ volatile ("dsb sy" ::: "memory");
                         g_batt_clear_commits--;
                     }
+#ifdef GX9_ND_TEST
+                    if (g_nd_clear_commits && g_plain_stable_ticks >= 25u &&
+                        desc[3] >= 0x10000000u && desc[3] < 0x1E000000u && (desc[3] & 3u) == 0u) {
+                        uint32_t *db = (uint32_t *)(unsigned long)desc[3] + ND_Y * GX9_OSD_STRIDE + ND_X;
+                        /* Only clear a reused plane that still carries our cyan dot. */
+                        if (db[13 * GX9_OSD_STRIDE + 12] == argb_to_rgba(RGB(64, 204, 255))) {
+                            for (int y = 0; y < ND_H; y++)
+                                memset(db + y * GX9_OSD_STRIDE, 0, ND_W * sizeof(uint32_t));
+                            __asm__ volatile ("dsb sy" ::: "memory");
+                        }
+                        g_nd_clear_commits--;
+                    }
+#endif
                     if (g_float_clear_commits > 0u && g_plain_stable_ticks >= 25u &&
                         desc[3] >= 0x10000000u && desc[3] < 0x1E000000u && (desc[3] & 3u) == 0u) {
                         uint32_t *db = (uint32_t *)(unsigned long)desc[3];
@@ -2837,6 +2926,11 @@ void gx9_ext_changed(void)
 
 void gx9_ext_reset_all(void)
 {
+#ifdef GX9_ND_TEST
+    gx9_nd_choice = 0;
+    gx9_nd_align_mode = ND_HANDHELD;
+    g_nd_frames = 0;
+#endif
     gx9_organic_iq      = 0;
     gx9_split_hi        = 0;
     gx9_split_sh        = 0;
@@ -3677,6 +3771,9 @@ static void install_real_hw_osd_hooks(void)
     if (gx9_hook_bl(0x03F6D3E8u, (void *)gx9_touch_dispatch_hook, 0xf312u, 0xfd5fu)) {
         g_gx9_touch_hooked = 1u;
     }
+#ifdef GX9_ND_TEST
+    gx9_nd_install();
+#endif
 }
 
 static void render_and_flip(void)
@@ -3727,6 +3824,10 @@ static void render_and_flip(void)
     io->nova_osd_pa = target_pa;
 }
 
+#ifdef GX9_IS_TEST
+#include "gx9_is_trace.inc"
+#endif
+
 /* ---- NOVA Entry Points ---- */
 
 void nova_init(void)
@@ -3768,6 +3869,9 @@ void nova_init(void)
 
 void nova_tick(uint32_t *key_status)
 {
+#ifdef GX9_IS_TEST
+    gx9_is_sample();
+#endif
     g_tick_cnt++;
     g_now_ms += 10u;
     if (g_fn_cooldown > 0u) g_fn_cooldown--;
@@ -3776,6 +3880,17 @@ void nova_tick(uint32_t *key_status)
         if (g_plain_stable_ticks < 1000u) g_plain_stable_ticks++;
     } else {
         g_plain_stable_ticks = 0u;
+#ifdef GX9_ND_TEST
+        /* The stock menu stops HUD refreshes. Withdraw the last live-view plane. */
+        if (g_prev_nd_frames && g_hud_active_slot) {
+            volatile nova_io_mbox_t *io = (volatile nova_io_mbox_t *)NOVA_IO_MBOX_PA;
+            g_hud_active_slot = 0u;
+            io->nova_hud_pa = 0u;
+            io->nova_hud_seq = ++g_hud_seq;
+            g_nd_clear_commits = 8u;
+            g_prev_nd_frames = 0;
+        }
+#endif
     }
 
     uint32_t cur_ptr = GX9_OSD_FRONT_PTR;
@@ -3898,6 +4013,14 @@ void nova_tick(uint32_t *key_status)
     if (!is_open) {
         gx9_float_tick(key_status);
     }
+#ifdef GX9_ND_TEST
+    if (gx9_nd_preview() != g_nd_mtx_on) g9_night_poll();
+    gx9_nd_progress_tick();
+    if (g_nd_incomplete && !is_open && p_plain_shooting()) {
+        g_nd_incomplete = 0;
+        menu_toast("ND 合成未完成", 2200);
+    }
+#endif
 
     /* Phase 2: Drain real-HW native touchscreen events intercepted at 0x03F6D3E8 */
     volatile nova_io_mbox_t *io = (volatile nova_io_mbox_t *)NOVA_IO_MBOX_PA;

@@ -9,7 +9,7 @@
 >
 > **不修改原始固件 · 不需要刷机 · 零变砖风险**：绝不擦写机身 NAND 闪存，绝不触碰传感器/防抖出厂校准分区，全程 100% 运行于易失性内存；随时抠电池 2~3 秒即可完全恢复 100% 纯原厂状态。**通过电脑或安卓手机引导一次后，只要不拔出电池，正常拨开关关机再开机都不会丢失 NOVA**（依赖机身原厂 DRAM 浅休眠，关机零额外耗电）。
 
-**Hardware-accelerated film simulations, Real-Time 3D LUTs, Open Gate 4:3 30p, cinema exposure tools, Android USB-OTG loader, and a full hardware-level QEMU virtual camera emulator for the Panasonic LUMIX DC-GX9 (DC-GX7 Mark III), Firmware V1.5.**
+**Hardware-accelerated film simulations, Real-Time 3D LUTs, In-Camera Hardware Digital ND (`ND2–ND8`), Open Gate 4:3 30p, cinema exposure tools, Android USB-OTG loader, and a full hardware-level QEMU virtual camera emulator for the Panasonic LUMIX DC-GX9 (DC-GX7 Mark III), Firmware V1.5.**
 
 ---
 
@@ -43,6 +43,10 @@
 |---|---|
 | ![Quick LUT Card & Clean OSD](docs/images/14_emu_float_card.png) | ![GX9 Emulator Live View](docs/images/06_emu_liveview.png) |
 
+| In-Camera Hardware Digital ND (`ND2–ND8`, V1.0.1 `NEW`) | Live View ND Dimming, `• ND8` Capsule & 8-Petal Progress HUD |
+|---|---|
+| ![Digital ND Menu](docs/images/15_nova_digital_nd_menu.png) | ![Digital ND 8-Petal Progress](docs/images/16_emu_digital_nd_petals.png) |
+
 > Based on upstream [NOVA](https://github.com/frxncyyy/nova) for the Lumix GX80/GX85 by **frxncyyy** — ported cleanly to the **DC-GX9 V1.5** Venus Engine architecture with extensive GX9-exclusive imaging features, zero NAND flash modification, and a complete virtual GX9 camera emulator.
 
 ---
@@ -64,6 +68,7 @@
 
 | Document | Description |
 |---|---|
+| **[docs/DIGITAL_ND.md](docs/DIGITAL_ND.md)** | **NEW (V1.0.1): Complete Digital ND (`ND2–ND8`) guide — step-by-step usage, golden `1/15s–1/50s` waterfall settings, physical limitations, and 17-iteration reverse-engineering deep dive** |
 | [docs/FEATURES_AND_CHANGES.md](docs/FEATURES_AND_CHANGES.md) | Complete menu-by-menu feature list (all 7 tabs) + every feature removed or simplified from upstream GX80 NOVA |
 | [docs/EMULATOR.md](docs/EMULATOR.md) | Deep dive into how the GX9 QEMU Virtual Camera simulates real DC-GX9 hardware + build & run guides for **macOS, Linux, and Windows** |
 | [docs/ANDROID_LOADER.md](docs/ANDROID_LOADER.md) | Installing, using, and building the standalone Android USB-OTG Loader APK |
@@ -126,7 +131,7 @@
 - **Exposure Tools**: Exposure Compensation in `M` mode (with Auto ISO), Auto-ISO min/max limits & minimum shutter speed, per-metering Exposure Offset (`±1 EV`)
 - **Overlays & Interface**: Cinema & social Frame Guides (`2.39:1` through `9:16` + `3:4`), outside dimming, Safe Area, Red Night Mode (LCD & EVF AVIO matrix), native capacitive touchscreen interception, real hardware shutter count (`0x03EB5A04`), Simplified Chinese & English UI
 
-### GX9-Exclusive Additions (20 Features in `gx9-nova`)
+### GX9-Exclusive Additions (21 Features in `gx9-nova` V1.0.1)
 1. **Open Gate 4:3 30p Video (`3328×2496` 100 Mbps MP4 + AAC)**: Minimal 9-site native Mode-4 pipeline (`Approach A`); activates automatically in MP4 4K 30p and restores cleanly when switching to 4K 24p or 4K Photo (**⚠️ Turn this Off for everyday still photography — see the Important Note below**).
 2. **V-Log L View Assist**: Displays a Panasonic V-709 monitoring curve on Live View while recording pure flat V-Log L.
 3. **Organic IQ**: Proportionally attenuates all 8 Venus Engine edge-sharpening bands + NR (`Light 50%` / `Cinema 20%` / `Zero Sharpening & NR Off`) to eliminate digital halos.
@@ -147,6 +152,7 @@
 18. **Live-View Smoked-Glass Quick Film/LUT Floating Card (Hold `AF/AE LOCK`, or hold `G` in QEMU)**: Long-press `AF/AE LOCK` (~0.4s) in plain Live View to open a tear-free, ping-pong double-buffered smoked-glass switcher on the left without leaving Live View (short-press replays native `AF/AE LOCK`). Switch tabs between **Recipes / Films / Live LUT** via **`DISP.`**, **`Fn1`**, or **direct touch** (strict 3-way mutual exclusion automatically resets the other two modes to `Off` when any preset is chosen), and adjust items/strength (`±10%`) via D-pad, Front/Rear dials, or touch slider, with `AF/AE LOCK` Before/After bypass and instant half-shutter dismissal.
 19. **Minimal Native Level Gauge & Half-Height Native Histogram (`Overlays → Clean level gauge / Compact histogram`)**: Full-function FNV-1a signature-verified `postboot1` halfword RAM patches that remove the black background boxes behind the native level gauge and shrink the native live histogram to half height (100% reversible).
 20. **MP4 FHD 60p/50p Bitrate Unlock (`Video → FHD 60p bitrate`: `Camera 28M / 42M`)**: Raises stock 28 Mbps FHD 60p/50p bitrate to a smooth, stutter-free **42 Mbps** (`1.5×` stock) by patching verified MP4 FHD 60p/50p encoder table entries (`0x043601E8` / `0x0436025C`, `cls = 1`, H.264 Level 4.2) for cleaner slow-motion detail.
+21. **In-Camera Hardware Digital ND (`Exposure → Digital ND`: `ND2 / ND4 / ND6 / ND8` + `ND alignment`: `Handheld / Tripod / Background`, *NEW in V1.0.1*)**: True hardware-accelerated multi-frame slow-shutter simulation via GX9's native Venus Engine `M5` compositor (`N + 1` physical exposures skipping Frame 1 settling shake $\to$ exact `2 / 4 / 6 / 8` equal-weight hardware merge in `A` mode or `SCN 17`), with live AVIO hardware gamma dimming (`n^(-1/2.2)`), single iris stop-down hold (`1/1`), single electronic shutter click, 8-petal capture progress HUD, 12-zone 2D + medoid handheld alignment, and read-only `1.6875 MHz` gyro + O.I.S. foreground-water mis-tracking protection. *(Full guide: **[docs/DIGITAL_ND.md](docs/DIGITAL_ND.md)**)*
 
 > [!WARNING]
 > **⚠️ Important Note: Open Gate 4:3 30p & Still-Photo Live View Field of View**
@@ -178,7 +184,21 @@ Every menu item that did not genuinely function on GX9 V1.5 hardware has been re
 | **Cinelike D / V in Photo Style** (`Looks`) | Renamed | Renamed to **`Cinelike D 平坦曲线`** (`Cinelike D Flat Curve`) to accurately reflect applying the Cinelike D curve in NOVA rather than editing the stock Photo Style menu. |
 | **4K 24p** (`Video`) | Simplified | Reduced from 4 redundant entries to **`Off` / `True 24.00p`** (the two genuine modes on GX9). |
 | **Language** (`Interface`) | Simplified | Reduced from 20 entries (18 missing `NOVALANG.BIN`) to **`简体中文` / `English`** while keeping CJK glyphs resident so no `?` ever appears. |
-| **About → Firmware / Version** | Fixed | Updated from GX80's hardcoded `"1.2 + loader v6"` / `"slim 1"` to **`"DC-GX9 V1.5"`** / **`"GX9 V1.0"`**. |
+| **About → Firmware / Version** | Fixed | Updated from GX80's hardcoded `"1.2 + loader v6"` / `"slim 1"` to **`"DC-GX9 V1.5"`** / **`"GX9 V1.0.1"`**. |
+
+---
+
+## In-Camera Hardware Digital ND (`ND2–ND8`, V1.0.1) — Quick Guide
+
+See **[docs/DIGITAL_ND.md](docs/DIGITAL_ND.md)** for the complete technical & shooting guide.
+
+- **How to Use**: Set Mode Dial to **`A`** *(or `SCN 17`)*, **Single Shot**, **Electronic Shutter**, **`4:3 L` (`5184×3888`) Fine JPEG**, flash closed, **Dual I.S. ON**, and `Video → Open Gate` **`Off`**. Open **`NOVA → Exposure → Digital ND`** (`ND2 / ND4 / ND6 / ND8` = `2 / 4 / 6 / 8` merged frames; captures `N + 1` frames and discards Frame 1) and pick **`ND alignment`** (`Handheld` / `Tripod` / `Background`). Exit menu (Live View dims automatically and shows `• NDx`), press shutter once, and hold steady until the central 8-petal ring finishes. Turn `Digital ND` back to `Off` when done.
+- **Recommended Sweet Spot for Silky Waterfalls (`1/15s – 1/50s`)**: Use **`ISO 100–200` + `F8 – F14`** (shade, forest canyon, overcast, or dusk) so each single frame exposes at **`1/15s – 1/50s`**. Across 8 frames (`ND8`), short per-frame water streaks bridge the GX9's `~90–96 ms` sensor readout interval into a smooth **`0.2s – 0.5s` equivalent silky flow** while keeping individual exposures sharp under Dual I.S. Include ~25–30% textured static rocks/shore in frame, and use **`Tripod`** (+ 2s timer) whenever resting on a solid mount.
+- **Key Limitations**:
+  1. *Per-frame clipping*: Multi-frame averaging cannot block photons per exposure like dark glass ND; control single-frame highlights via aperture/ISO (or pair with `Highlight Protect`).
+  2. *Fast-shutter gaps (`1/500s – 1/2000s`)*: At `~90–96 ms/frame` readout cadence, `1+8` frames at `1/1000s` still span `~0.75 s` while integrating only `8 ms` of light (`~88 ms` dark gaps), rendering fast droplets as discrete stepped beads rather than continuous ribbons.
+  3. *JPEG-only & 2D translation crop*: Runs on Venus `M5` YUV hardware (`RAW` bypassed), always merges all `N` target frames, and aligns via global 2D translation (`X ±129 px, Y ±97 px` at `5184×3888`; cannot undo single-frame blur, roll rotation, parallax, or 1D repetitive-bar ambiguity). `Background` requires `4:3 L`, and its read-only gyro + O.I.S. stationary-mount veto is currently calibrated for `LUMIX G X VARIO 12-35mm F2.8` (`0x1033`, frame interval `≤ 800 ms`).
+- **Engineering Difficulty (`★★★★☆`, 17 Hardware Iterations `T1–T2, R1–R15`)**: Built in 100% volatile RAM on stripped ThreadX RTOS firmware with zero CPU pixel access to tiled `Bank-5/6` ASIC memory — linearizing Venus `M5` async blend descriptors, breaking stock's 6-frame limit to `1+8` frames via a Thumb-2 crop-table shim, locking M43 iris hold to `1/1` without disturbing Dual I.S./`APU` servos, calibrating `2:1` anisotropic full-size motion vectors (`16` vs `32` raw units/px) with 2D medoid recovery, and fusing `1.6875 MHz` hardware clock + 3-axis gyro ring + O.I.S. readouts with zero background threads.
 
 ---
 

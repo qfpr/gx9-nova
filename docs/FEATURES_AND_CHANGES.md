@@ -47,6 +47,8 @@ This document lists **every menu item currently present in `gx9-nova` (all 7 tab
 |---|---|---|
 | **Exposure comp. in M** | Toggle | Enables native exposure compensation dial in `M` mode (ideal with Auto ISO). |
 | **高光保护 (ETTR Highlight Protect)** ★ | Choice | **GX9 Exclusive**: Reads Venus 128-bin hardware histogram (`0x7C056800`) and dynamically biases AE (`-0.7 / -1.0 / -1.3 EV`) to preserve highlights. |
+| **数字 ND (Digital ND)** ★ | Choice | **GX9 Exclusive (NEW in V1.0.1)**: `Off / ND2 / ND4 / ND6 / ND8` (`2 / 4 / 6 / 8` merged frames via Venus `M5` hardware compositor in `A` mode single JPEG or `SCN 17`; captures `N + 1` frames skipping Frame 1 settling shake, dims Live View via AVIO gamma, holds iris `1/1`, and mutes trailing electronic shutter clicks — see [DIGITAL_ND.md](DIGITAL_ND.md)). |
+| **ND 对齐 (ND alignment)** ★ | Choice | **GX9 Exclusive (NEW in V1.0.1)**: `Handheld / Tripod / Background` — 12-zone 2D + medoid handheld registration (`X ±129 px, Y ±97 px` at `4:3 L`), zero-shift tripod stacking, or `4:3 L` foreground-water separation & read-only `1.6875 MHz` gyro/O.I.S. stationary-mount protection (`12-35mm F2.8`). |
 | **Auto-ISO min / max / min shutter** | Submenu | Custom Auto-ISO floor, ceiling, and minimum shutter speed limits. |
 | **Exposure offset (Multi / Centre / Spot)** | Submenu | Per-metering-mode `±1 EV` calibration offset via AE packer hook (`0x04225C1E`). |
 
@@ -65,7 +67,7 @@ This document lists **every menu item currently present in `gx9-nova` (all 7 tab
 ### 5. Interface (`界面`)
 | Menu Item | Type | Description |
 |---|---|---|
-| **Language** | Choice | Simplified to **`简体中文` / `English`** (keeps CJK glyph store resident in both modes so all 20 GX9-exclusive labels never render `?`). |
+| **Language** | Choice | Simplified to **`简体中文` / `English`** (keeps CJK glyph store resident in both modes so all 21 GX9-exclusive labels never render `?`). |
 | **Accent colour** | Choice | `Lumix yellow / Leica red / Teal / Mono`. |
 | **Open NOVA with** | Choice | `Hold MENU / Hold DISP. / Hold Fn1` (short press keeps normal camera function). |
 | **Status chip in live view** | Toggle | Shows compact active look / LUT chip at top center in Live View. |
@@ -85,7 +87,7 @@ This document lists **every menu item currently present in `gx9-nova` (all 7 tab
 ### 7. About (`关于`)
 | Menu Item | Value | Description |
 |---|---|---|
-| **NOVA** | `GX9 V1.0` | RAM-only SD card payload; battery pull clears RAM completely. |
+| **NOVA** | `GX9 V1.0.1` | RAM-only SD card payload; battery pull clears RAM completely. |
 | **Firmware** | `DC-GX9 V1.5` | Target Panasonic firmware version. |
 | **Shutter count** | Live integer | Reads GX9's real hardware shutter counter from EEPROM (`0x03EB5A04`). |
 | **电池电量 (Battery)** ★ | Live `% + V` | Real-time battery percentage & 2-decimal voltage (`0x7F030014`, also shown in NOVA top bar). |
@@ -118,4 +120,4 @@ To ensure 100% reliability on real DC-GX9 V1.5 hardware and eliminate every non-
 2. **Cinelike D / V in Photo Style (`Looks`)** → Renamed to **`Cinelike D 平坦曲线`** (`Cinelike D Flat Curve`), moved under `Looks`, and switched from `native_changed` to `look_changed` so it honestly reflects applying the Cinelike D curve in NOVA (with an embedded 7-size RLE glyph for `坦` `U+5766` inside `GX9LDR.BIN` so it never displays `?`).
 3. **4K 24p (`Video`)**: Simplified from 4 redundant options (`Off / 24.00p crop / 23.98p full width / 24.00p full width`) to **`Off` / `True 24.00p`** (`关闭 / 真 24.00p`), matching the two distinct behaviors actually implemented on GX9.
 4. **Language (`Interface`)**: Simplified from 20 entries (where 18 required an absent `NOVALANG.BIN`) to **`简体中文` / `English`**, while keeping the Chinese glyph store resident in RAM so switching to English never turns GX9 Chinese labels into `????`.
-5. **About → Firmware & Version (`About`)**: Replaced hardcoded GX80 strings (`"1.2 + loader v6"` / `"slim 1"`) with **`"DC-GX9 V1.5"`** and **`"GX9 V1.0"`**.
+5. **About → Firmware & Version (`About`)**: Replaced hardcoded GX80 strings (`"1.2 + loader v6"` / `"slim 1"`) with **`"DC-GX9 V1.5"`** and **`"GX9 V1.0.1"`**.
