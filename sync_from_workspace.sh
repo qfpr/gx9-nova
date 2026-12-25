@@ -7,7 +7,19 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 WS=$(cd "$HERE/.." && pwd)
 
 echo "==> Syncing NOVA GX9 port sources..."
-cp "$WS/nova/gx9_plat.c" "$WS/nova/"gx9_*.inc "$HERE/src/"
+cp "$WS/nova/gx9_plat.c" \
+   "$WS/nova/gx9_usb_route_r3.c" \
+   "$WS/nova/gx9_steady_1a.inc" \
+   "$WS/nova/gx9_float_card.inc" \
+   "$WS/nova/gx9_osd_clean.inc" \
+   "$WS/nova/gx9_is_trace.inc" \
+   "$WS/nova/gx9_nd.inc" \
+   "$WS/nova/gx9_nd_aperture.inc" \
+   "$WS/nova/gx9_nd_audio.inc" \
+   "$WS/nova/gx9_nd_frames.inc" \
+   "$WS/nova/gx9_nd_progress.inc" \
+   "$WS/nova/gx9_nd_still.inc" \
+   "$HERE/src/"
 cp "$WS/nova/inc/stdio.h" "$WS/nova/inc/string.h" "$HERE/src/inc/"
 cp "$WS/nova/stub/loader_stub.c" "$WS/nova/stub/og_usb_patch.c" "$HERE/src/stub/"
 
@@ -21,6 +33,7 @@ cp "$WS/nova/build_nova.sh" \
    "$WS/nova/run_nova.sh" \
    "$WS/tools/"*gx9_nd*.py \
    "$WS/tools/"*gx9_is*.py \
+   "$WS/tools/check_gx9_v102_steady_usb.py" \
    "$HERE/tools/"
 
 echo "==> Syncing Android USB-OTG Loader App..."
@@ -53,6 +66,11 @@ for f in GX9LDR.BIN NOVAZH.BIN NOVALUTS.BIN GX9_NOVA_Loader.apk \
          gx9-nova-loader-linux-x64 gx9-nova-loader-linux-arm64; do
   if [ -f "$WS/_build/gx9_nova/$f" ]; then
     cp "$WS/_build/gx9_nova/$f" "$HERE/release_assets/"
+  fi
+done
+for f in GX9-NOVA-v1.0.2.zip GX9-NOVA-v1.0.2.zip.sha256; do
+  if [ -f "$WS/dist/$f" ]; then
+    cp "$WS/dist/$f" "$HERE/release_assets/"
   fi
 done
 

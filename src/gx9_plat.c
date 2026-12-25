@@ -2260,6 +2260,7 @@ static uint8_t g_prev_nd_frames;
 static volatile uint8_t g_nd_clear_commits;
 #include "gx9_nd_progress.inc"
 #endif
+#include "gx9_steady_1a.inc"
 
 /* Render NOVA's closed-menu Overlays (cinema frame guides, outer dim, safe area,
  * composition guides, battery HUD, film status chip) into transparent 864x480 RGBA buffer @ NOVA_HUD_PA. */
@@ -2306,6 +2307,8 @@ static void update_closed_hud(int force)
     g_prev_nd_frames = (uint8_t)nd_frames;
     if (nd_frames) has_any = 1;
 #endif
+    int st1a_on = gx9_steady_1a_visible();
+    if (st1a_on) has_any = 1;
 
     if (!has_any) {
         if (g_hud_active_slot != 0u || io->nova_hud_pa != 0u) {
@@ -2330,6 +2333,7 @@ static void update_closed_hud(int force)
 #ifdef GX9_ND_TEST
     if (nd_frames) h = h * 33u ^ (uint32_t)nd_frames;
 #endif
+    if (st1a_on) h = h * 33u ^ gx9_steady_1a_hash();
     for (int i = 0; chip_txt[i]; i++) h = h * 33u ^ (uint8_t)chip_txt[i];
     if (!force && h == g_last_hud_hash && g_hud_active_slot != 0u && io->nova_hud_pa != 0u) {
         return;
@@ -2383,6 +2387,12 @@ static void update_closed_hud(int force)
         if (ND_Y + ND_H > by1) by1 = ND_Y + ND_H;
     }
 #endif
+    if (st1a_on) {
+        if ((uint16_t)ST1A_X < bx0) bx0 = (uint16_t)ST1A_X;
+        if ((uint16_t)(ST1A_X + ST1A_W) > bx1) bx1 = (uint16_t)(ST1A_X + ST1A_W);
+        if ((uint16_t)ST1A_Y < by0) by0 = (uint16_t)ST1A_Y;
+        if ((uint16_t)(ST1A_Y + ST1A_H) > by1) by1 = (uint16_t)(ST1A_Y + ST1A_H);
+    }
     if (bx0 >= bx1 || by0 >= by1) { bx0 = 312u; bx1 = 552u; by0 = 46u; by1 = 74u; }
 
     /* 1. Cinema frame guide lines + outer darkening over 4:3 Live View (x=112..752) */
@@ -2504,6 +2514,7 @@ static void update_closed_hud(int force)
     }
 #endif
 
+    if (st1a_on) gx9_steady_1a_render_to_hud(fb);
     /* 3c. Smoked-glass Quick Film/LUT Floating Card (24..310, y=56..412) */
     if (fl_open) {
         gx9_float_render_to_hud(fb, &bx0, &bx1, &by0, &by1);
@@ -2559,10 +2570,12 @@ static void gx9_hud_blend_onto_osd(uint32_t osd_pa)
         const uint32_t *src = hud + y * GX9_OSD_W;
         uint32_t *dst = dst_base + y * GX9_OSD_STRIDE;
         int in_fl_y = (fl_on && y >= (uint32_t)FL_Y && y < (uint32_t)(FL_Y + FL_H));
+        int in_st1a_y = (gx9_steady_1a_visible() && y >= (uint32_t)ST1A_Y && y < (uint32_t)(ST1A_Y + ST1A_H));
         for (uint32_t x = x0; x < x1; x += 2u) {
             uint32_t p0 = src[x], p1 = src[x + 1u];
             if ((p0 | p1) == 0u) continue;
-            if (in_fl_y && x >= (uint32_t)FL_X && x < (uint32_t)(FL_X + FL_W)) {
+            if ((in_fl_y && x >= (uint32_t)FL_X && x < (uint32_t)(FL_X + FL_W)) ||
+                (in_st1a_y && x >= (uint32_t)ST1A_X && x < (uint32_t)(ST1A_X + ST1A_W))) {
                 /* 100% idempotent write: AVIO Plane 6 hardware mixes RGBA alpha over Live View,
                  * so direct assignment overwrites stale scroll text without darkening on re-commit! */
                 if (p0) dst[x] = p0;
@@ -2629,6 +2642,15 @@ static void gx9_avio_commit_hook(uint32_t *desc)
                         }
                         __asm__ volatile ("dsb sy" ::: "memory");
                         g_float_clear_commits--;
+                    }
+                    if (g_steady_clear_commits > 0u && g_plain_stable_ticks >= 25u &&
+                        desc[3] >= 0x10000000u && desc[3] < 0x1E000000u && (desc[3] & 3u) == 0u) {
+                        uint32_t *db = (uint32_t *)(unsigned long)desc[3];
+                        for (uint32_t y = (uint32_t)ST1A_Y; y < (uint32_t)(ST1A_Y + ST1A_H); y++) {
+                            memset(db + y * GX9_OSD_STRIDE + (uint32_t)ST1A_X, 0, (uint32_t)ST1A_W * 4u);
+                        }
+                        __asm__ volatile ("dsb sy" ::: "memory");
+                        g_steady_clear_commits--;
                     }
                     if (g_hud_active_slot != 0u && io->nova_hud_pa != 0u &&
                         g_plain_stable_ticks >= 25u && (desc[3] & 3u) == 0u) {
@@ -2823,7 +2845,7 @@ static void gx9_ext_fill_struct(gx9_ext_cfg_t *c)
     c->batt_hud        = (gx9_batt_hud >= 0 && gx9_batt_hud <= 2) ? gx9_batt_hud : 0;
     c->boot_mode       = gx9_boot_mode;
     c->bw_filter       = (gx9_bw_filter >= 0 && gx9_bw_filter <= 4) ? gx9_bw_filter : 0;
-    c->reserved0       = 0;
+    c->reserved0       = gx9_steady_pack_cfg();
     c->quick_card      = gx9_quick_card ? 1 : 0;
     c->clean_level     = gx9_clean_level ? 1 : 0;
     c->compact_hist    = gx9_compact_hist ? 1 : 0;
@@ -2851,9 +2873,10 @@ static void gx9_ext_apply_struct(const gx9_ext_cfg_t *c)
     gx9_clean_level     = c->clean_level ? 1 : 0;
     gx9_compact_hist    = c->compact_hist ? 1 : 0;
     gx9_brfhd           = (c->brfhd == 1) ? 1 : 0;
+    gx9_steady_unpack_cfg(c->reserved0);
 }
 
-static void gx9_ext_load(void)
+void gx9_ext_load(void)
 {
     gx9_ext_cfg_t c;
     memset(&c, 0, sizeof(c));
@@ -2957,6 +2980,7 @@ void gx9_ext_reset_all(void)
     g_hl_delta          = 0;
     g_mix_hash          = 0u;
     g_mix_ready         = 0u;
+    gx9_steady_reset_defaults();
     p_file_remove("A:\\GX9EXT.CFG");
     grain_off();
     gx9_osd_clean_apply();
@@ -3573,18 +3597,18 @@ static uint8_t *gx9_ip_push_hook(uint32_t type, uint32_t idx)
 }
 
 typedef void (*gx9_touch_dispatch_fn)(const uint16_t *ev);
+typedef void (*gx9_evm_free_fn)(const void *ev);
 #define GX9_TOUCH_DISPATCH ((gx9_touch_dispatch_fn)0x0427FEABu)
+#define GX9_EVM_FREE       ((gx9_evm_free_fn)0x0426BEFBu)
 
-static volatile uint32_t g_tp_q[16];
-static volatile uint8_t  g_tp_head = 0, g_tp_tail = 0;
+volatile uint32_t        g_tp_q[64];
+volatile uint8_t         g_tp_head = 0, g_tp_tail = 0;
 static volatile uint8_t  g_gx9_touch_hooked = 0;
-static volatile uint8_t  g_tp_fw_down = 0, g_tp_nova_hold = 0;
+volatile uint8_t         g_tp_fw_down = 0, g_tp_nova_hold = 0;
+static uint32_t          g_tp_last_move = 0;
+volatile uint32_t        g_tp_evm_freed = 0;
 
-/* Phase 2: Real-HW GX9 native touchscreen intercept hook (0x03F6D3E8 -> 0x0427FEAA).
- * Intercepts 640x480 touch events in GX9's UI task: while NOVA is open, converts
- * coordinates to NOVA's 720x480 frame, queues them for nova_tick(), and swallows
- * the event so GX9's stock UI / Touch AF / Quick Menu never sees it. */
-static void gx9_touch_dispatch_hook(const uint16_t *ev)
+void gx9_touch_dispatch_hook(const uint16_t *ev)
 {
     uint32_t epa = (uint32_t)(unsigned long)ev;
     int ev_ok = (epa >= 0x04000000u && epa < 0x1E000000u && (epa & 1u) == 0u);
@@ -3602,40 +3626,75 @@ static void gx9_touch_dispatch_hook(const uint16_t *ev)
     if (!mine && gx9_screen_lock) {
         g_tp_fw_down = 0u;
         g_tp_nova_hold = 0u;
-        return;
-    }
-    if (g_tp_fw_down || (!own && !g_tp_nova_hold)) {
-        if (st == 1u || st == 3u) g_tp_fw_down = 1u;
-        else if (st == 2u)        g_tp_fw_down = 0u;
-        GX9_TOUCH_DISPATCH(ev);
+        g_tp_last_move = 0u;
+        if (ev_ok) {
+            GX9_EVM_FREE(ev);
+            g_tp_evm_freed++;
+            dbg[3] = g_tp_evm_freed;
+        }
         return;
     }
 
-    /* NOVA owns this touch sequence until release (st == 2) */
+    /* A brand-new press (st == 1) while NOVA owns touch proves any earlier camera touch
+     * already ended (e.g. release lost during LVF eye-sensor cut-off), clearing stale latch. */
+    if (own && st == 1u) {
+        g_tp_fw_down = 0u;
+    }
+
+    if (g_tp_fw_down || (!own && !g_tp_nova_hold)) {
+        g_tp_fw_down = (st == 1u || st == 3u) ? 1u : 0u;
+        g_tp_last_move = 0u;
+        GX9_TOUCH_DISPATCH(ev); /* Stock 0x0427FEAA calls 0x0426BEFA(ev) internally */
+        return;
+    }
+
+    /* Swallowed by NOVA: MUST return ev block to RTOS EVM Pool 0x44 via 0x0426BEFA(ev)! */
+    if (ev_ok) {
+        GX9_EVM_FREE(ev);
+        g_tp_evm_freed++;
+        dbg[3] = g_tp_evm_freed;
+    }
+
     dbg[1]++;
     if (own && (st == 1u || st == 2u || st == 3u)) {
         int nx, ny = (int)y;
         if (mine) {
-            /* Full-screen 640x480 touch panel -> 720x480 NOVA UI (x * 9 / 8) */
             nx = (int)x + ((int)x >> 3);
             if (nx < 0) nx = 0;
             if (nx >= SCR_W) nx = SCR_W - 1;
         } else {
-            /* Floating card uses 864x480 OSD space (x * 27 / 20) */
             nx = ((int)x * 27) / 20;
             if (nx < 0) nx = 0;
             if (nx >= (int)GX9_OSD_W) nx = (int)GX9_OSD_W - 1;
         }
         if (ny < 0) ny = 0;
         if (ny >= SCR_H) ny = SCR_H - 1;
-        uint8_t next = (uint8_t)((g_tp_head + 1u) & 15u);
-        if (next != g_tp_tail) {
-            g_tp_q[g_tp_head] = ((uint32_t)(st & 3u) << 24) |
-                                ((uint32_t)(nx & 0xfff) << 12) |
-                                (uint32_t)(ny & 0xfff);
-            __asm__ volatile ("dmb ish" ::: "memory");
-            g_tp_head = next;
+        uint32_t packed = ((uint32_t)(st & 3u) << 24) |
+                          ((uint32_t)(nx & 0xfff) << 12) |
+                          (uint32_t)(ny & 0xfff);
+        if (st != 3u || packed != g_tp_last_move) {
+            uint8_t used = (uint8_t)((g_tp_head - g_tp_tail) & 63u);
+            /* Reserve 63rd slot for press/release (st != 3) so burst st==3 moves during
+             * SD/LUT stalls can never drop finger-release (st == 2) — 100% SMP race-free. */
+            uint8_t limit = (st == 3u) ? 62u : 63u;
+            if (used < limit) {
+                g_tp_q[g_tp_head] = packed;
+                __asm__ volatile ("dmb ish" ::: "memory");
+                g_tp_head = (uint8_t)((g_tp_head + 1u) & 63u);
+                g_tp_last_move = (st == 3u) ? packed : 0u;
+            }
         }
+    } else if (own && g_tp_nova_hold) {
+        uint32_t rel_xy = g_tp_last_move & 0x00ffffffu;
+        uint8_t used = (uint8_t)((g_tp_head - g_tp_tail) & 63u);
+        if (used < 63u) {
+            g_tp_q[g_tp_head] = (2u << 24) | rel_xy;
+            __asm__ volatile ("dmb ish" ::: "memory");
+            g_tp_head = (uint8_t)((g_tp_head + 1u) & 63u);
+        }
+        g_tp_last_move = 0u;
+    } else {
+        g_tp_last_move = 0u;
     }
     g_tp_nova_hold = (st == 1u || st == 3u) ? 1u : 0u;
 }
@@ -3757,7 +3816,7 @@ static void gx9_ae_pack_hook(uint8_t *ae_ctx, void *src)
     }
 }
 
-static void install_real_hw_osd_hooks(void)
+void install_real_hw_osd_hooks(void)
 {
     gx9_hook_bl(0x0405F24Au, (void *)gx9_avio_commit_hook,    0xf020u, 0xfdf7u);
     gx9_hook_bl(0x0405F3BAu, (void *)gx9_avio_commit_hook,    0xf020u, 0xfd3fu);
@@ -3774,6 +3833,7 @@ static void install_real_hw_osd_hooks(void)
 #ifdef GX9_ND_TEST
     gx9_nd_install();
 #endif
+    gx9_steady_1b_install();
 }
 
 static void render_and_flip(void)
@@ -3880,6 +3940,7 @@ void nova_tick(uint32_t *key_status)
         if (g_plain_stable_ticks < 1000u) g_plain_stable_ticks++;
     } else {
         g_plain_stable_ticks = 0u;
+        gx9_steady_1a_withdraw();
 #ifdef GX9_ND_TEST
         /* The stock menu stops HUD refreshes. Withdraw the last live-view plane. */
         if (g_prev_nd_frames && g_hud_active_slot) {
@@ -3910,7 +3971,7 @@ void nova_tick(uint32_t *key_status)
         }
     }
     if (gx9_shutter_flash > 0 && !menu_is_open() && !p_recording() &&
-        p_plain_shooting() && (rising & 0x00000002u)) {
+        p_plain_shooting() && (rising & 0x00000002u) && !gx9_steady_1b_is_waiting()) {
         g_shutter_flash_ticks = 8u;
     }
 
@@ -4029,7 +4090,7 @@ void nova_tick(uint32_t *key_status)
         while (g_tp_tail != g_tp_head) {
             uint32_t ev = g_tp_q[g_tp_tail];
             __asm__ volatile ("dmb ish" ::: "memory");
-            g_tp_tail = (uint8_t)((g_tp_tail + 1u) & 15u);
+            g_tp_tail = (uint8_t)((g_tp_tail + 1u) & 63u);
             int st = (int)((ev >> 24) & 3u);
             int nx = (int)((ev >> 12) & 0xfffu);
             int ny = (int)(ev & 0xfffu);
@@ -4114,6 +4175,9 @@ void nova_tick(uint32_t *key_status)
             g_float_prev_open = fl_now;
             g_float_prev_hash = fl_hash;
             if (g_plain_stable_ticks >= 25u) update_closed_hud(1);
+        }
+        if (gx9_steady_1a_poll(keys, is_open) && g_plain_stable_ticks >= 25u) {
+            update_closed_hud(1);
         }
         if ((g_tick_cnt % 15u) == 0u) {
             if (g_plain_stable_ticks >= 25u) update_closed_hud(0);

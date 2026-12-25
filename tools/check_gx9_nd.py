@@ -2,7 +2,7 @@
 import struct
 from gx9_nd_qemu import IS_TEST, ND_TEST, loader, run, symbols
 
-version = b'GX9 IS T01' if IS_TEST else b'GX9 ND R15' if ND_TEST else b'GX9 V1.0.1'
+version = b'GX9 IS T01' if IS_TEST else b'GX9 ND R15' if ND_TEST else b'GX9 V1.0.2'
 assert version + b'\0' in loader, version
 assert all(label.encode() not in loader for label in ('模拟 ND（实验）', 'C 曲线', 'D 参数'))
 

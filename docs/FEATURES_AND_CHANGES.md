@@ -67,7 +67,7 @@ This document lists **every menu item currently present in `gx9-nova` (all 7 tab
 ### 5. Interface (`界面`)
 | Menu Item | Type | Description |
 |---|---|---|
-| **Language** | Choice | Simplified to **`简体中文` / `English`** (keeps CJK glyph store resident in both modes so all 21 GX9-exclusive labels never render `?`). |
+| **Language** | Choice | Simplified to **`简体中文` / `English`** (keeps CJK glyph store resident in both modes so all 24 GX9-exclusive labels never render `?`). |
 | **Accent colour** | Choice | `Lumix yellow / Leica red / Teal / Mono`. |
 | **Open NOVA with** | Choice | `Hold MENU / Hold DISP. / Hold Fn1` (short press keeps normal camera function). |
 | **Status chip in live view** | Toggle | Shows compact active look / LUT chip at top center in Live View. |
@@ -79,6 +79,9 @@ This document lists **every menu item currently present in `gx9-nova` (all 7 tab
 ### 6. Tools (`工具`)
 | Menu Item | Type | Description |
 |---|---|---|
+| **USB 工程模式 (USB Service Mode)** ★ | Action | **GX9 Exclusive (NEW in V1.0.2)**: Arm `04DA:2370` engineering USB while unplugged and plug in Live View; toggle off while connected for cable-attached safe return to stock `04DA:2372` PC Mass Storage (9-gate guard + SD write isolation, resets on reboot — see [STEADY_AND_USB_SERVICE.md](STEADY_AND_USB_SERVICE.md)). |
+| **半按手抖提示 (Half-Press Shake HUD)** ★ | Choice | **GX9 Exclusive (NEW in V1.0.2)**: `Standard / Relaxed / Sensitive / Off` *(default `Standard`)* — 100% read-only focal-normalized 3-axis gyro two-stage right-angled HUD in the `4:3` left pillarbox (lower White / upper Yellow-Red, persisted to `A:\GX9EXT.CFG`). |
+| **波谷快门 (Gyro Valley Shutter)** ★ | Choice | **GX9 Exclusive (NEW in V1.0.2)**: `Smart Slow-SS / Always 300ms / Short 120ms / Off` *(default `Smart Slow-SS`)* — blanks `48 ms / 80 ms` finger-press shock and releases on the breathing-shake velocity valley with Lumix Focus-Lock Green HUD cap coupling. |
 | **NOVA settings** | Info | Auto-save status for `A:\NOVA.CFG` (safely written 2 s after closing menu). |
 | **开机默认状态 (Boot Default Mode)** ★ | Choice | **GX9 Exclusive**: `Auto restore last` vs. `Fixed boot default`. |
 | **保存当前为开机默认 / 恢复开机默认** ★ | Action | **GX9 Exclusive**: Saves or restores a full shooting & colour snapshot to `A:\GX9BOOT.BIN`. |
@@ -87,7 +90,7 @@ This document lists **every menu item currently present in `gx9-nova` (all 7 tab
 ### 7. About (`关于`)
 | Menu Item | Value | Description |
 |---|---|---|
-| **NOVA** | `GX9 V1.0.1` | RAM-only SD card payload; battery pull clears RAM completely. |
+| **NOVA** | `GX9 V1.0.2` | RAM-only SD card payload; battery pull clears RAM completely. |
 | **Firmware** | `DC-GX9 V1.5` | Target Panasonic firmware version. |
 | **Shutter count** | Live integer | Reads GX9's real hardware shutter counter from EEPROM (`0x03EB5A04`). |
 | **电池电量 (Battery)** ★ | Live `% + V` | Real-time battery percentage & 2-decimal voltage (`0x7F030014`, also shown in NOVA top bar). |
@@ -120,4 +123,4 @@ To ensure 100% reliability on real DC-GX9 V1.5 hardware and eliminate every non-
 2. **Cinelike D / V in Photo Style (`Looks`)** → Renamed to **`Cinelike D 平坦曲线`** (`Cinelike D Flat Curve`), moved under `Looks`, and switched from `native_changed` to `look_changed` so it honestly reflects applying the Cinelike D curve in NOVA (with an embedded 7-size RLE glyph for `坦` `U+5766` inside `GX9LDR.BIN` so it never displays `?`).
 3. **4K 24p (`Video`)**: Simplified from 4 redundant options (`Off / 24.00p crop / 23.98p full width / 24.00p full width`) to **`Off` / `True 24.00p`** (`关闭 / 真 24.00p`), matching the two distinct behaviors actually implemented on GX9.
 4. **Language (`Interface`)**: Simplified from 20 entries (where 18 required an absent `NOVALANG.BIN`) to **`简体中文` / `English`**, while keeping the Chinese glyph store resident in RAM so switching to English never turns GX9 Chinese labels into `????`.
-5. **About → Firmware & Version (`About`)**: Replaced hardcoded GX80 strings (`"1.2 + loader v6"` / `"slim 1"`) with **`"DC-GX9 V1.5"`** and **`"GX9 V1.0.1"`**.
+5. **About → Firmware & Version (`About`)**: Replaced hardcoded GX80 strings (`"1.2 + loader v6"` / `"slim 1"`) with **`"DC-GX9 V1.5"`** and **`"GX9 V1.0.2"`**.

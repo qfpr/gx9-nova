@@ -4,7 +4,22 @@
 
 ## What's New / Changelog (Newest First)
 
-### `v1.0.1` (2026-12-23 · Latest) — In-Camera Hardware Digital ND (`ND2` – `ND8`)
+### `v1.0.2` (2026-12-25 · Latest) — Half-Press Shake HUD, Gyro Valley Shutter, Live-View USB Service Mode & Touch-Pool Fix
+- **Download**: **[GitHub Release `v1.0.2`](https://github.com/qfpr/gx9-nova/releases/tag/v1.0.2)** · **Full Guide**: **[docs/STEADY_AND_USB_SERVICE.md](docs/STEADY_AND_USB_SERVICE.md)**
+- **New Feature — Half-Press Shake HUD (`Tools → Half-Press Shake HUD`: `Standard / Relaxed / Sensitive / Off`, default `Standard`)**:
+  - 100% read-only (zero IBIS/VCM actuator interference), polling the GX9's native 3-axis gyro ring (`0x05FA2E60`) and live focal length (`0x063501B4`, with `25 mm` split-cap fallback for manual lenses) to compute focal-normalized physical pixel velocity.
+  - Renders a native Lumix-style **two-stage right-angled semi-transparent bar** (`24×136 px @ x=12..35, y=172..308`) **completely outside the `4:3` image frame** inside the left pillarbox (lower White stable box, upper Yellow/Red exceeded box), persisted to `A:\GX9EXT.CFG` and `A:\GX9BOOT.BIN`.
+- **New Feature — Gyro Valley Shutter (`Tools → Gyro Valley Shutter`: `Smart Slow-SS / Always 300ms / Short 120ms / Off`, default `Smart Slow-SS`)**:
+  - Hooks the single Task `0x08` `S2` convergence point (`0x041B5C2C`), preserving `S1` AF/AE lock and immediately restoring `*ks`: blanks the initial `48 ms / 80 ms` finger-press shock and releases on the focal-normalized velocity valley, with dual-clock hard timeout (`300 ms / 120 ms`), zero phantom shots on early release, `0 ms` passthrough on unfocused mash, and **Lumix Focus-Lock Green** cap coupling on the left HUD while waiting.
+- **New Feature — Live-View USB Service Mode (`Tools → USB Service Mode`)**:
+  - Arm `04DA:2370` engineering USB while unplugged (`Armed (Rec)`), exit to Live View and plug USB (no power-off 3-button combo), PLUS **toggle off while connected (`Device Responded`) for cable-attached safe online return to stock `04DA:2372` PC Mass Storage** (`R3_WAIT_STOP → top_state 1→3` on UI Task `0xC1`), protected by 9 idle/VBUS/SD-isolation gates and automatically reset to stock on power cycle.
+- **Critical Fix — Permanent Resolution of `v1.0.0–v1.0.1` NOVA Menu Touch Freeze**:
+  - Live `04DA:2370` inspection of `mpfcb(0x44) @ 0x06216BA4` proved Panasonic's RTOS `EVM Pool 0x44` holds only 33 blocks camera-wide; NOVA-swallowed touch paths now release via `0x0426BEFA(ev)` (verified `33/33` free — 0 leaks on real hardware), alongside EVF eye-sensor `g_tp_fw_down` lockup fixes and a `64`-slot SMP-safe touch queue.
+- **Upgrading from `v1.0.1`**: Replace **`GX9LDR.BIN`** on the SD card root (`NOVAZH.BIN`, `NOVALUTS.BIN`, Android APK, Desktop loaders, and `A:\GX9EXT.CFG` are 100% compatible), **remove the camera battery for 5–10 seconds while `OFF`** to clear old DRAM self-refresh memory, then boot NOVA once and verify **`GX9 V1.0.2`** under `About`.
+
+<details>
+<summary><strong><code>v1.0.1</code> (2026-12-23) — In-Camera Hardware Digital ND (<code>ND2</code> – <code>ND8</code>)</strong></summary>
+
 - **Download**: **[GitHub Release `v1.0.1`](https://github.com/qfpr/gx9-nova/releases/tag/v1.0.1)** · **Full Guide**: **[docs/DIGITAL_ND.md](docs/DIGITAL_ND.md)**
 - **New Feature — Hardware Digital ND (`Exposure → Digital ND`: `Off / ND2 / ND4 / ND6 / ND8`)**:
   - Drives Panasonic's native Venus Engine **`M5` hardware multi-frame compositor** in **`A` mode** (and `SCN 17`) on **Single-Shot `JPEG`** (`4:3 L` `5184×3888` Fine recommended; automatically bypassed in `RAW` / `RAW+JPEG`, burst, bracketing, or video).
@@ -17,7 +32,7 @@
 - **Recommended Sweet Spot & Key Limitations**:
   - **Silky Waterfalls (`1/15s – 1/50s` per frame)**: Use `A` mode + `ISO 100–200` + `F8–F14` in shade/overcast/dusk so per-frame water streaks bridge the `~90–96 ms` sensor readout cadence (`~0.2s–0.5s` equivalent flow on `ND8`); include ~25–30% textured static shore/rocks.
   - **Boundaries**: Does not block single-frame photon clipping like dark optical glass; very fast shutters (`1/500s–1/2000s`) create stroboscopic stepped droplets across `~90 ms` readout gaps; `JPEG`-only; global 2D translation crop cannot undo intra-frame blur, roll rotation, or parallax.
-- **Upgrading from `v1.0.0`**: Replace **`GX9LDR.BIN`** on the SD card root (`NOVAZH.BIN`, `NOVALUTS.BIN`, Android APK, and Desktop loaders are unchanged and 100% compatible), **remove the camera battery for 5–10 seconds while `OFF`** to clear old DRAM self-refresh memory, then boot NOVA once and verify `GX9 V1.0.1` under `About`.
+</details>
 
 <details>
 <summary><strong><code>v1.0.0</code> (2026-12-19) — Initial Public Release for LUMIX DC-GX9 V1.5</strong></summary>
@@ -75,6 +90,10 @@
 |---|---|
 | ![Digital ND Menu](docs/images/15_nova_digital_nd_menu.png) | ![Digital ND 8-Petal Progress](docs/images/16_emu_digital_nd_petals.png) |
 
+| Three New `Tools` Features (V1.0.2 `NEW`) | Left-Pillarbox Shake HUD (Stable White / Exceeded Red / Valley Armed Green) |
+|---|---|
+| ![Tools Menu V1.0.2](docs/images/17_nova_v102_tools_menu.png) | ![Shake HUD & Valley Shutter](docs/images/18_emu_steady_1a_1b_hud.png) |
+
 > Based on upstream [NOVA](https://github.com/frxncyyy/nova) for the Lumix GX80/GX85 by **frxncyyy** — ported cleanly to the **DC-GX9 V1.5** Venus Engine architecture with extensive GX9-exclusive imaging features, zero NAND flash modification, and a complete virtual GX9 camera emulator.
 
 ---
@@ -96,6 +115,7 @@
 
 | Document | Description |
 |---|---|
+| **[docs/STEADY_AND_USB_SERVICE.md](docs/STEADY_AND_USB_SERVICE.md)** | **NEW (V1.0.2): Half-Press Shake HUD, Gyro Valley Shutter, Live-View USB Service Mode & RTOS Touch-Pool Fix deep dive** |
 | **[docs/DIGITAL_ND.md](docs/DIGITAL_ND.md)** | **NEW (V1.0.1): Complete Digital ND (`ND2–ND8`) guide — step-by-step usage, golden `1/15s–1/50s` waterfall settings, physical limitations, and 17-iteration reverse-engineering deep dive** |
 | [docs/FEATURES_AND_CHANGES.md](docs/FEATURES_AND_CHANGES.md) | Complete menu-by-menu feature list (all 7 tabs) + every feature removed or simplified from upstream GX80 NOVA |
 | [docs/EMULATOR.md](docs/EMULATOR.md) | Deep dive into how the GX9 QEMU Virtual Camera simulates real DC-GX9 hardware + build & run guides for **macOS, Linux, and Windows** |
@@ -159,7 +179,7 @@
 - **Exposure Tools**: Exposure Compensation in `M` mode (with Auto ISO), Auto-ISO min/max limits & minimum shutter speed, per-metering Exposure Offset (`±1 EV`)
 - **Overlays & Interface**: Cinema & social Frame Guides (`2.39:1` through `9:16` + `3:4`), outside dimming, Safe Area, Red Night Mode (LCD & EVF AVIO matrix), native capacitive touchscreen interception, real hardware shutter count (`0x03EB5A04`), Simplified Chinese & English UI
 
-### GX9-Exclusive Additions (21 Features in `gx9-nova` V1.0.1)
+### GX9-Exclusive Additions (24 Features in `gx9-nova` V1.0.2)
 1. **Open Gate 4:3 30p Video (`3328×2496` 100 Mbps MP4 + AAC)**: Minimal 9-site native Mode-4 pipeline (`Approach A`); activates automatically in MP4 4K 30p and restores cleanly when switching to 4K 24p or 4K Photo (**⚠️ Turn this Off for everyday still photography — see the Important Note below**).
 2. **V-Log L View Assist**: Displays a Panasonic V-709 monitoring curve on Live View while recording pure flat V-Log L.
 3. **Organic IQ**: Proportionally attenuates all 8 Venus Engine edge-sharpening bands + NR (`Light 50%` / `Cinema 20%` / `Zero Sharpening & NR Off`) to eliminate digital halos.
@@ -180,7 +200,10 @@
 18. **Live-View Smoked-Glass Quick Film/LUT Floating Card (Hold `AF/AE LOCK`, or hold `G` in QEMU)**: Long-press `AF/AE LOCK` (~0.4s) in plain Live View to open a tear-free, ping-pong double-buffered smoked-glass switcher on the left without leaving Live View (short-press replays native `AF/AE LOCK`). Switch tabs between **Recipes / Films / Live LUT** via **`DISP.`**, **`Fn1`**, or **direct touch** (strict 3-way mutual exclusion automatically resets the other two modes to `Off` when any preset is chosen), and adjust items/strength (`±10%`) via D-pad, Front/Rear dials, or touch slider, with `AF/AE LOCK` Before/After bypass and instant half-shutter dismissal.
 19. **Minimal Native Level Gauge & Half-Height Native Histogram (`Overlays → Clean level gauge / Compact histogram`)**: Full-function FNV-1a signature-verified `postboot1` halfword RAM patches that remove the black background boxes behind the native level gauge and shrink the native live histogram to half height (100% reversible).
 20. **MP4 FHD 60p/50p Bitrate Unlock (`Video → FHD 60p bitrate`: `Camera 28M / 42M`)**: Raises stock 28 Mbps FHD 60p/50p bitrate to a smooth, stutter-free **42 Mbps** (`1.5×` stock) by patching verified MP4 FHD 60p/50p encoder table entries (`0x043601E8` / `0x0436025C`, `cls = 1`, H.264 Level 4.2) for cleaner slow-motion detail.
-21. **In-Camera Hardware Digital ND (`Exposure → Digital ND`: `ND2 / ND4 / ND6 / ND8` + `ND alignment`: `Handheld / Tripod / Background`, *NEW in V1.0.1*)**: True hardware-accelerated multi-frame slow-shutter simulation via GX9's native Venus Engine `M5` compositor (`N + 1` physical exposures skipping Frame 1 settling shake $\to$ exact `2 / 4 / 6 / 8` equal-weight hardware merge in `A` mode or `SCN 17`), with live AVIO hardware gamma dimming (`n^(-1/2.2)`), single iris stop-down hold (`1/1`), single electronic shutter click, 8-petal capture progress HUD, 12-zone 2D + medoid handheld alignment, and read-only `1.6875 MHz` gyro + O.I.S. foreground-water mis-tracking protection. *(Full guide: **[docs/DIGITAL_ND.md](docs/DIGITAL_ND.md)**)*
+21. **In-Camera Hardware Digital ND (`Exposure → Digital ND`: `ND2 / ND4 / ND6 / ND8` + `ND alignment`: `Handheld / Tripod / Background`, *V1.0.1*)**: True hardware-accelerated multi-frame slow-shutter simulation via GX9's native Venus Engine `M5` compositor (`N + 1` physical exposures skipping Frame 1 settling shake $\to$ exact `2 / 4 / 6 / 8` equal-weight hardware merge in `A` mode or `SCN 17`), with live AVIO hardware gamma dimming (`n^(-1/2.2)`), single iris stop-down hold (`1/1`), single electronic shutter click, 8-petal capture progress HUD, 12-zone 2D + medoid handheld alignment, and read-only `1.6875 MHz` gyro + O.I.S. foreground-water mis-tracking protection. *(Full guide: **[docs/DIGITAL_ND.md](docs/DIGITAL_ND.md)**)*
+22. **Half-Press Shake HUD (`Tools → Half-Press Shake HUD`: `Standard / Relaxed / Sensitive / Off`, *NEW in V1.0.2*)**: 100% read-only 3-axis gyro ring (`0x05FA2E60`) + focal-length normalized (`0x063501B4`, `25 mm` split-cap fallback for manual lenses) Lumix-style two-stage right-angled semi-transparent meter in the `4:3` left pillarbox (lower White stable box, upper Yellow/Red exceeded box).
+23. **Gyro Valley Shutter (`Tools → Gyro Valley Shutter`: `Smart Slow-SS / Always 300ms / Short 120ms / Off`, *NEW in V1.0.2*)**: Single Task `0x08` `S2` convergence soft-gating (`0x041B5C2C`) keeping `S1` locked — blanks initial `48 ms / 80 ms` finger-press shock, releases on the focal-normalized velocity valley with dual-clock hard timeout, zero phantom shots on early release, `0 ms` unfocused-mash passthrough, and Lumix Focus-Lock Green HUD cap coupling.
+24. **Live-View USB Service Mode (`Tools → USB Service Mode`, *NEW in V1.0.2*)**: Arm `04DA:2370` engineering USB while unplugged and plug in Live View, then toggle off while connected for cable-attached safe online return to stock `04DA:2372` PC Mass Storage (9-gate safety guard + SD write isolation; resets automatically to stock on power cycle). *(Full V1.0.2 guide & touch-pool fix: **[docs/STEADY_AND_USB_SERVICE.md](docs/STEADY_AND_USB_SERVICE.md)**)*
 
 > [!WARNING]
 > **⚠️ Important Note: Open Gate 4:3 30p & Still-Photo Live View Field of View**
@@ -212,7 +235,7 @@ Every menu item that did not genuinely function on GX9 V1.5 hardware has been re
 | **Cinelike D / V in Photo Style** (`Looks`) | Renamed | Renamed to **`Cinelike D 平坦曲线`** (`Cinelike D Flat Curve`) to accurately reflect applying the Cinelike D curve in NOVA rather than editing the stock Photo Style menu. |
 | **4K 24p** (`Video`) | Simplified | Reduced from 4 redundant entries to **`Off` / `True 24.00p`** (the two genuine modes on GX9). |
 | **Language** (`Interface`) | Simplified | Reduced from 20 entries (18 missing `NOVALANG.BIN`) to **`简体中文` / `English`** while keeping CJK glyphs resident so no `?` ever appears. |
-| **About → Firmware / Version** | Fixed | Updated from GX80's hardcoded `"1.2 + loader v6"` / `"slim 1"` to **`"DC-GX9 V1.5"`** / **`"GX9 V1.0.1"`**. |
+| **About → Firmware / Version** | Fixed | Updated from GX80's hardcoded `"1.2 + loader v6"` / `"slim 1"` to **`"DC-GX9 V1.5"`** / **`"GX9 V1.0.2"`**. |
 
 ---
 

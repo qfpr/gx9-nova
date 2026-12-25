@@ -64,6 +64,7 @@ fi
 
 SRCS=(
   "$HERE/nova/gx9_plat.c"
+  "$HERE/nova/gx9_usb_route_r3.c"
   "$NOVA/src/gfx.c"
   "$NOVA/src/menu.c"
   "$NOVA/src/pages.c"
@@ -376,7 +377,7 @@ s = s.replace(
 assert '#define NOVA_VERSION "slim 1"' in s
 is_test = os.environ.get('GX9_IS_TEST') == '1'
 nd_test = os.environ.get('GX9_ND_TEST') == '1'
-version = 'GX9 IS T01' if is_test else 'GX9 ND R15' if nd_test else 'GX9 V1.0.1'
+version = 'GX9 IS T01' if is_test else 'GX9 ND R15' if nd_test else 'GX9 V1.0.2'
 s = s.replace('#define NOVA_VERSION "slim 1"', f'#define NOVA_VERSION "{version}"', 1)
 assert 'return "1.2 + loader v6";' in s
 s = s.replace('return "1.2 + loader v6";', 'return "DC-GX9 V1.5";', 1)
@@ -415,7 +416,38 @@ static void gx9_nd_changed(item *it) { (void)it; gx9_nd_select(); }
 s = s[:idx] + hl_row + s[idx:]
 s = s.replace('extern int gx9_organic_iq,', gx9_nd_defs + 'extern int gx9_organic_iq,', 1)
 
-s = s.replace("feat_reset_all(); theme_changed(0);", "{ extern void gx9_ext_reset_all(void); feat_reset_all(); gx9_ext_reset_all(); } theme_changed(0);", 1)
+v102_tools_decls = """
+extern void gx9_usb_route_toggle(void);
+extern int  gx9_usb_route_on_reset(void);
+extern const char *gx9_usb_route_status_text(void);
+extern void gx9_steady_1a_cycle(void);
+extern const char *gx9_steady_1a_info(void);
+extern void gx9_steady_1b_cycle(void);
+extern const char *gx9_steady_1b_info(void);
+extern void gx9_steady_reset_defaults(void);
+static void gx9_usb_route_act(item *it) { (void)it; gx9_usb_route_toggle(); }
+static const char *inf_gx9_usb_route(item *it) { (void)it; return gx9_usb_route_status_text(); }
+static void gx9_steady_1a_act(item *it) { (void)it; gx9_steady_1a_cycle(); }
+static const char *inf_gx9_steady_1a(item *it) { (void)it; return gx9_steady_1a_info(); }
+static void gx9_steady_1b_act(item *it) { (void)it; gx9_steady_1b_cycle(); }
+static const char *inf_gx9_steady_1b(item *it) { (void)it; return gx9_steady_1b_info(); }
+"""
+anchor_tools = "static item it_tools[] = {\n"
+assert anchor_tools in s
+v102_tools_rows = (
+    ' {"USB 工程模式", IT_ACTION, FL_NEW, IC_USB, 0, 0,0, 0,0,0,0, gx9_usb_route_act, 0, '
+    '"未插线启用工程路由 (04DA:2370)；已连接时关闭将自动切换至原厂 PC 存储", inf_gx9_usb_route},\n'
+    ' {"半按手抖提示", IT_ACTION, FL_NEW, IC_VISIBILITY, 0, 0,0, 0,0,0,0, gx9_steady_1a_act, 0, '
+    '"半按快门时在左黑边半透明竖条实时显示手抖强弱（纯只读，不触碰防抖与快门）", inf_gx9_steady_1a},\n'
+    ' {"波谷快门", IT_ACTION, FL_NEW, IC_SHUTTER_SPEED, 0, 0,0, 0,0,0,0, gx9_steady_1b_act, 0, '
+    '"半按合焦后全按保持，自动等待手抖波谷瞬间释放快门（最长 0.3 秒，提前松手取消）", inf_gx9_steady_1b},\n'
+)
+s = s.replace(anchor_tools, v102_tools_decls + anchor_tools + v102_tools_rows, 1)
+s = s.replace(
+    "feat_reset_all(); theme_changed(0);",
+    "{ extern int gx9_usb_route_on_reset(void); extern void gx9_ext_reset_all(void); extern void gx9_steady_reset_defaults(void); if (gx9_usb_route_on_reset() != 0) return; feat_reset_all(); gx9_ext_reset_all(); gx9_steady_reset_defaults(); } theme_changed(0);",
+    1,
+)
 open(sys.argv[2], "w").write(s)
 PYEOF
     clang "${NFLAGS[@]}" -Wno-unused-const-variable -Wno-unused-function -c "$OBJ/pages_gx9.c" -o "$obj" &
@@ -447,7 +479,7 @@ PYEOF
     clang "${NFLAGS[@]}" -c "$OBJ/ui_gx9.c" -o "$obj" &
   elif [ "$base" = "cn_hooks" ]; then
     wait
-    python3 - <<'PYEOF' "$src" "$OBJ/cn_hooks_gx9.c" "$OUT/NOVAZH.BIN" "$OBJ/pages_gx9.c" "$OBJ/feat_gx9.c" "$HERE/nova/gx9_plat.c" "$HERE/nova/gx9_float_card.inc" "$HERE/nova/gx9_osd_clean.inc"
+    python3 - <<'PYEOF' "$src" "$OBJ/cn_hooks_gx9.c" "$OUT/NOVAZH.BIN" "$OBJ/pages_gx9.c" "$OBJ/feat_gx9.c" "$HERE/nova/gx9_plat.c" "$HERE/nova/gx9_float_card.inc" "$HERE/nova/gx9_osd_clean.inc" "$HERE/nova/gx9_steady_1a.inc" "$HERE/nova/gx9_usb_route_r3.c"
 import codecs, os, re, struct, sys
 from PIL import ImageFont, Image, ImageDraw
 
@@ -675,6 +707,68 @@ zh2en.update({
     "请保持稳定": "Hold steady",
     "A 档单拍 JPEG 或 SCN 17，数字为目标帧数": "A single JPEG or SCN 17. Number is the target frame count.",
 })
+zh2en.update({
+    "USB 工程模式": "USB Service Mode",
+    "未插线启用工程路由 (04DA:2370)；已连接时关闭将自动切换至原厂 PC 存储":
+        "Arm 04DA:2370 while unplugged; turning off while connected switches to PC storage",
+    "半按手抖提示": "Half-Press Shake HUD",
+    "半按快门时在左黑边半透明竖条实时显示手抖强弱（纯只读，不触碰防抖与快门）":
+        "Show translucent vertical shake meter in left pillarbox on half-press (read-only)",
+    "柔和": "Relaxed",
+    "灵敏": "Sensitive",
+    "半按手抖提示：标准": "Shake HUD: Standard",
+    "半按手抖提示：柔和": "Shake HUD: Relaxed",
+    "半按手抖提示：灵敏": "Shake HUD: Sensitive",
+    "半按手抖提示：关闭": "Shake HUD: Off",
+    "波谷快门": "Gyro Valley Shutter",
+    "半按合焦后全按保持，自动等待手抖波谷瞬间释放快门（最长 0.3 秒，提前松手取消）":
+        "After half-press AF, hold full press to fire at hand-shake valley (<=0.3s; release cancels)",
+    "智能慢门": "Smart Slow-SS",
+    "常开 300ms": "Always 300ms",
+    "短门控": "Short 120ms",
+    "波谷快门：常开 (300ms)": "Valley Shutter: Always (300ms)",
+    "波谷快门：智能慢门": "Valley Shutter: Smart Slow-SS",
+    "波谷快门：短门控 (120ms)": "Valley Shutter: Short (120ms)",
+    "波谷快门：关闭": "Valley Shutter: Off",
+    "波谷快门不可用": "Valley Shutter unavailable",
+    "未启用": "Off",
+    "待插线(取景)": "Armed (Rec)",
+    "启动请求中": "Starting",
+    "本机已响应": "Device Responded",
+    "机身工程响应": "Body Svc Active",
+    "待拔线结束": "Unplug to End",
+    "断开处理中": "Stopping",
+    "切换存储中": "Switching to PC",
+    "状态异常": "State Unknown",
+    "普通USB占用": "Normal USB",
+    "机身工程路由": "Body Route",
+    "USB线已接入": "Cable Plugged",
+    "正在切换至 PC 存储，请稍候": "Switching to PC storage; please wait",
+    "取景态工程路由已就绪，退回取景后插线": "Live-view route armed; exit menu and plug USB",
+    "已启用取景态工程路由，退回取景后插线": "Live-view service route armed; exit menu and plug USB",
+    "当前已由机身工程态启用工程路由": "USB route already controlled by body service state",
+    "请先安全断开当前 USB 连接": "Safely disconnect current USB first",
+    "请先拔下 USB 线再启用": "Unplug USB cable before enabling",
+    "请先拔下 USB 线并等待空闲": "Unplug USB cable and wait for idle",
+    "机身工程态路由需断电重启退出": "Body service route requires power cycle to exit",
+    "工程 USB 路由未启用": "Service USB route is already off",
+    "已关闭临时工程 USB 路由": "Temporary service USB route disabled",
+    "USB 线连接不稳定，请手动拔插 USB 线": "USB VBUS unstable; unplug and replug USB cable",
+    "机身 USB 模式非 PC 存储，请先设为 PC": "Camera USB Mode is not PC Storage; set USB Mode to PC",
+    "USB 工程通信忙碌，请稍候再试": "Engineering USB transfer busy; retry when idle",
+    "相机或存储卡忙碌，请空闲后再试": "Camera or SD card busy; retry when idle",
+    "工程会话状态变化，请手动拔插 USB 线": "Service USB state changed; unplug and replug cable",
+    "正在断开工程模式并切换至 PC 存储...": "Stopping service USB; switching to PC storage...",
+    "USB 线已拔出，已取消切换存储": "USB cable unplugged; canceled PC storage switch",
+    "USB 状态异常变化，请手动拔插 USB 线": "Unexpected USB state change; unplug and replug cable",
+    "断开工程会话超时，请手动拔插 USB 线": "Timed out stopping service USB; unplug and replug cable",
+    "相机忙碌已取消切换，请手动拔插 USB 线": "Camera busy; canceled switch - unplug and replug cable",
+    "进入 PC 存储超时，请手动拔插 USB 线": "Timed out entering PC storage; unplug and replug cable",
+    "已取消存储切换；请拔线待空闲后再重置": "Storage switch canceled; unplug and wait for idle to reset",
+    "USB 状态忙碌，请拔线等待空闲后再重置": "USB busy; unplug and wait for idle before resetting",
+    "路由状态已外部变更，保留当前原厂值": "USB route changed externally; firmware value preserved",
+    "USB 路由初值异常，已拒绝修改": "Unexpected USB route state; left untouched",
+})
 if os.environ.get("GX9_IS_TEST") == "1":
     zh2en["背景优先仅限 ND8 4:3 L"] = "Background requires ND8 4:3 L"
 else:
@@ -741,6 +835,16 @@ s = s.replace("feat_reset_all(); theme_changed(0);", "{ extern void gx9_ext_rese
 open(sys.argv[2], "w").write(s)
 PYEOF
     clang "${NFLAGS[@]}" -c "$OBJ/cn_hooks_gx9.c" -o "$obj" &
+  elif [ "$base" = "gx9_plat" ]; then
+    clang "${NFLAGS[@]}" -mfloat-abi=soft \
+      -Dp_plain_shooting=real_p_plain_shooting \
+      -Dp_file_write=real_p_file_write \
+      -Dp_file_remove=real_p_file_remove \
+      -c "$src" -o "$obj" &
+  elif [ "$base" = "g9menu" ]; then
+    clang "${NFLAGS[@]}" -mfloat-abi=soft -Dg9p_tick=real_g9p_tick -c "$src" -o "$obj" &
+  elif [ "$base" = "gx9_usb_route_r3" ]; then
+    clang "${NFLAGS[@]}" -mfloat-abi=soft -c "$src" -o "$obj" &
   else
     clang "${NFLAGS[@]}" -c "$src" -o "$obj" &
   fi
@@ -768,7 +872,7 @@ print("  [Safety Gate] Verified 0 GX80 hardcoded function pointers in GX9LDR.BIN
 ' "$OUT/GX9LDR.BIN"
 
 # Glyph Safety Gate: fail build if any injected CJK char is missing from NOVAZH.BIN (+ resident glyphs)
-python3 - <<'PYEOF' "$OUT/NOVAZH.BIN" "$OBJ/cn_hooks_gx9.c" "$OBJ/pages_gx9.c" "$OBJ/feat_gx9.c" "$HERE/nova/gx9_plat.c" "$HERE/nova/gx9_float_card.inc" "$HERE/nova/gx9_osd_clean.inc" "$HERE/nova/gx9_nd_progress.inc"
+python3 - <<'PYEOF' "$OUT/NOVAZH.BIN" "$OBJ/cn_hooks_gx9.c" "$OBJ/pages_gx9.c" "$OBJ/feat_gx9.c" "$HERE/nova/gx9_plat.c" "$HERE/nova/gx9_float_card.inc" "$HERE/nova/gx9_osd_clean.inc" "$HERE/nova/gx9_nd_progress.inc" "$HERE/nova/gx9_steady_1a.inc" "$HERE/nova/gx9_usb_route_r3.c"
 import codecs, re, struct, sys
 
 zh = open(sys.argv[1], "rb").read()
@@ -805,6 +909,9 @@ python3 -B "$HERE/tools/check_gx9_nd_frames.py"
 python3 -B "$HERE/tools/check_gx9_nd_merge.py"
 python3 -B "$HERE/tools/check_gx9_nd_audio.py"
 python3 -B "$HERE/tools/check_gx9_nd_progress.py"
+if [ "${GX9_ND_TEST:-0}" != 1 ] && [ "${GX9_IS_TEST:-0}" != 1 ]; then
+  python3 -B "$HERE/tools/check_gx9_v102_steady_usb.py"
+fi
 if [ "${GX9_ND_TEST:-0}" = 1 ]; then
   if [ "${GX9_IS_TEST:-0}" = 1 ]; then
     python3 -B "$HERE/tools/check_gx9_is.py"
