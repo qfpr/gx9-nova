@@ -4,7 +4,26 @@
 
 ## What's New / Changelog (Newest First)
 
-### `v1.0.2` (2026-12-25 · Latest) — Half-Press Shake HUD, Gyro Valley Shutter, Live-View USB Service Mode & Touch-Pool Fix
+### `v1.0.2A` (2026-12-26 · Latest · Native Stock-Menu Fusion Edition) — Fused as Panasonic `MENU` 7th Root Tab `✨`, `~360 KB` Slimmer & `60 Hz` VBlank Smoothness
+- **Download**: **[GitHub Release `v1.0.2A`](https://github.com/qfpr/gx9-nova/releases/tag/v1.0.2A)** · **Full Deep-Dive Guide (14 Simulator Screenshots + Byte-Level Slimming + UX Changelog)**: **[docs/NATIVE_MENU_1.0.2A.md](docs/NATIVE_MENU_1.0.2A.md)**
+- **Native Integration into Panasonic's Stock Menu (7th Left-Rail Root Tab `✨`)**:
+  - Replaces the standalone card launcher home screen with **direct fusion inside Panasonic's stock `MENU` as the 7th root icon `✨`** below Playback (`▶`) — scrolling onto or tapping `✨` **immediately expands NOVA's 6 second-level categories** in 1:1 native Lumix UI style.
+  - **1:1 Pixel-Calibrated Factory Font & Icons**: Self-contained `34 px` anti-aliased CJK+ASCII menu font + bilinear / 4× supersampled icons matching genuine stock GX9 pixel metrics (`46×37 px` rail `✨`, `41–48 × 36–38 px` category icons, `34×33 px` leading `▶` triangles), paired with **`A:\GX9NM.CFG` zero-flash position memory** (plus Hold `MENU` ~0.55 s direct entry and Hold `AF/AE LOCK` ~0.4 s Smoked-Glass Quick Floating Card).
+- **Clean, Lightweight & Heavily Slimmed (`~360 KB` Legacy Card UI & Graphic Bloat Stripped)**:
+  - Retires the legacy 7-tab card engine `menu.o` (`~102 KB`), 3D physical film-canister renderer & artwork `can.o` (`~40 KB`), legacy S9 skin `ui.o` (`~20 KB`), and curve/wheel panels down to a **`2.16 KB`** compatibility stub (`ui_stubs.o`);
+  - Prunes **`197 KB`** of unused fonts & icon packs (`asset_blob` cut `73.8%` from `134,272 B → 35,165 B`; `asset_blob_s9` cut `97.0%` from `100,668 B → 3,020 B`), embeds `457` `34 px` menu glyphs directly in `.rodata`, and enforces `-mfloat-abi=soft` across all 17 modules (**`0` VFP/NEON instructions**).
+- **Dramatically Faster & Smoother (`< 1.5 ms` Single-Pass Direct OSD + `60 Hz` VBlank Latch)**:
+  - Single-pass direct `0xRRGGBBAA` `864×480` rendering (`< 1.5 ms / frame`, zero `g_to_osd` conversion pass) + per-framebuffer rail caching + active-column `DCCMVAC` (saving `~1.22 MB` redundant memory writes per frame);
+  - Full Panasonic `AVIO_PLANE_SetOsdDisplaySource` (`0x0405F1BA + 0x0408D25C + 0x0406122E(2)`) `60 Hz` VBlank hardware Plane-6 flip & latch (eliminating `7.04 Hz` / `142 ms` stock timer lag), physically isolated framebuffers, SMP hook hardening, and deferred idle-Live-View SD persistence (**zero entry/exit garble, zero stock flash during rapid scrolling, zero SD stalls**).
+- **Streamlined 6-Category Hierarchy & Native Panasonic UX Rules**:
+  - Reorganized into **6 high-cohesion categories** (`Colour & Film`, `Tone & Grain`, `Video & Bitrate`, `Exposure & Shutter`, `Viewfinder & Display`, `Operation & System`; top-used pages fit 8 rows on 1 single screen);
+  - Obeys strict Panasonic status rules: **category/submenu rows with icons or `▶` show zero right-side `ON`/value clutter**, and **`None / No LUT / No recipe` rows never show a misleading `ON`**;
+  - Replaces 3D canister preview with a **fast text list** matching `▶ Live LUT`; flattens `▶ Film Recipes` into a **1-tap list** (3-way mutually exclusive with Look & Live LUT); prunes redundant `Open NOVA with` and `Touch control` rows (both dual entry and full touch/drag are always active); upgrades `USB Mode`, `Half-Press Shake HUD`, and `Gyro Valley Shutter` to **native Panasonic `IT_CHOICE` popups**; adds **parent → child linked dimming** and factory-style **`Version & Body Info [Ver.1.0.2A]`**.
+- **Upgrading from `v1.0.1 / v1.0.2`**: Simply overwrite **`GX9LDR.BIN`** on your SD card root (keep `NOVAZH.BIN` and `NOVALUTS.BIN`), **remove the battery for 5–10 seconds while `OFF`**, and run the RAM loader once to enjoy `MENU → ✨` *(classic card UI remains available anytime as `v1.0.2` below)*.
+
+<details>
+<summary><strong><code>v1.0.2</code> (2026-12-25 · Classic Standalone Card UI Edition) — Half-Press Shake HUD, Gyro Valley Shutter, Live-View USB Service Mode & Touch-Pool Fix</strong></summary>
+
 - **Download**: **[GitHub Release `v1.0.2`](https://github.com/qfpr/gx9-nova/releases/tag/v1.0.2)** · **Full Guide**: **[docs/STEADY_AND_USB_SERVICE.md](docs/STEADY_AND_USB_SERVICE.md)**
 - **New Feature — Half-Press Shake HUD (`Tools → Half-Press Shake HUD`: `Standard / Relaxed / Sensitive / Off`, default `Standard`)**:
   - 100% read-only (zero IBIS/VCM actuator interference), polling the GX9's native 3-axis gyro ring (`0x05FA2E60`) and live focal length (`0x063501B4`, with `25 mm` split-cap fallback for manual lenses) to compute focal-normalized physical pixel velocity.
@@ -16,6 +35,7 @@
 - **Critical Fix — Permanent Resolution of `v1.0.0–v1.0.1` NOVA Menu Touch Freeze**:
   - Live `04DA:2370` inspection of `mpfcb(0x44) @ 0x06216BA4` proved Panasonic's RTOS `EVM Pool 0x44` holds only 33 blocks camera-wide; NOVA-swallowed touch paths now release via `0x0426BEFA(ev)` (verified `33/33` free — 0 leaks on real hardware), alongside EVF eye-sensor `g_tp_fw_down` lockup fixes and a `64`-slot SMP-safe touch queue.
 - **Upgrading from `v1.0.1`**: Replace **`GX9LDR.BIN`** on the SD card root (`NOVAZH.BIN`, `NOVALUTS.BIN`, Android APK, Desktop loaders, and `A:\GX9EXT.CFG` are 100% compatible), **remove the camera battery for 5–10 seconds while `OFF`** to clear old DRAM self-refresh memory, then boot NOVA once and verify **`GX9 V1.0.2`** under `About`.
+</details>
 
 <details>
 <summary><strong><code>v1.0.1</code> (2026-12-23) — In-Camera Hardware Digital ND (<code>ND2</code> – <code>ND8</code>)</strong></summary>
@@ -57,6 +77,24 @@
 ---
 
 ## Screenshots (Captured Directly from the GX9 QEMU Hardware Emulator)
+
+### `v1.0.2A` Native Stock-Menu Fusion Edition (Latest)
+
+| Stock Panasonic `MENU` with 7th Root Tab `✨` on Left Rail | Selecting `✨` Directly Expands 6 Categories (Zero Right-Side `ON`, 1:1 Stock Font/Icons) |
+|---|---|
+| ![Stock Rail with NOVA Icon](docs/images/19_v102a_stock_rail_nova_icon.png) | ![Rail Focus Expanding 6 Categories](docs/images/20_v102a_rail_focus_6cats.png) |
+
+| `Colour & Film` (Single-Page 8 Rows, 1:1 `34×33` `▶` Triangles & Linked Dimming) | Flattened 1-Tap `▶ Film Recipes` & Direct Text Film List (Zero 3D Canister Bloat) |
+|---|---|
+| ![Colour & Film Single Page](docs/images/22_v102a_cat0_colour_film.png) | ![Flattened Film Recipes](docs/images/24_v102a_recipes_flat.png) |
+
+| Native Panasonic Vertical Choice Popup (`Gyro Valley Shutter`) | Factory Pure-Black `Version & Body Info [Ver.1.0.2A]` Screen |
+|---|---|
+| ![Panasonic Vertical Choice Popup](docs/images/27_v102a_expo_choice_popup.png) | ![Version & Body Info Ver.1.0.2A](docs/images/32_v102a_version_body_info.png) |
+
+> See all **14 high-resolution `v1.0.2A` simulator screenshots** (all 6 categories, direct text film list, horizontal slider popup, USB popup, and 100% English mode) in **[docs/NATIVE_MENU_1.0.2A.md](docs/NATIVE_MENU_1.0.2A.md)**.
+
+### Live-View HUDs, Quick Floating Card & Classic Standalone Card UI (`v1.0.0 – v1.0.2`)
 
 | NOVA Home Menu (7-Tab Layout) | 3D Film Stock Shelf (87 Built-in LUTs) |
 |---|---|
@@ -115,6 +153,7 @@
 
 | Document | Description |
 |---|---|
+| **[docs/NATIVE_MENU_1.0.2A.md](docs/NATIVE_MENU_1.0.2A.md)** | **NEW (V1.0.2A): Native Stock-Menu Fusion Edition deep dive — 14 simulator screenshots, `~360 KB` slimming breakdown, `60 Hz` VBlank AVIO architecture, and full 6-category UX changelog** |
 | **[docs/STEADY_AND_USB_SERVICE.md](docs/STEADY_AND_USB_SERVICE.md)** | **NEW (V1.0.2): Half-Press Shake HUD, Gyro Valley Shutter, Live-View USB Service Mode & RTOS Touch-Pool Fix deep dive** |
 | **[docs/DIGITAL_ND.md](docs/DIGITAL_ND.md)** | **NEW (V1.0.1): Complete Digital ND (`ND2–ND8`) guide — step-by-step usage, golden `1/15s–1/50s` waterfall settings, physical limitations, and 17-iteration reverse-engineering deep dive** |
 | [docs/FEATURES_AND_CHANGES.md](docs/FEATURES_AND_CHANGES.md) | Complete menu-by-menu feature list (all 7 tabs) + every feature removed or simplified from upstream GX80 NOVA |
@@ -129,7 +168,7 @@
 
 > [!IMPORTANT]
 > **Two Essential Everyday Shortcuts:**
-> - **Long-press `MENU/SET` (~0.6 s)**: Open / close the **full NOVA menu** (configurable to `Hold DISP.` or `Hold Fn1` in `Interface → Open NOVA with`; short press always keeps stock camera behavior).
+> - **Press `MENU` → select the 7th root icon `✨`, OR long-press `MENU/SET` (~0.55 s) in Live View**: Open the **NOVA menu** (`v1.0.2A` fuses directly into Panasonic's stock `MENU` with automatic position memory; `v1.0.2` classic card UI opens via Hold `MENU/SET` ~0.6 s).
 > - **Long-press `AF/AE LOCK` (~0.4 s)**: Open the **Live-View Smoked-Glass Quick Film / LUT Floating Card** on the left without leaving Live View (short press replays native `AF/AE LOCK`; hold `G` in the QEMU emulator).
 
 ### 1. Live-View Quick Film / LUT Floating Card Shortcuts

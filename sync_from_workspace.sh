@@ -19,6 +19,8 @@ cp "$WS/nova/gx9_plat.c" \
    "$WS/nova/gx9_nd_frames.inc" \
    "$WS/nova/gx9_nd_progress.inc" \
    "$WS/nova/gx9_nd_still.inc" \
+   "$WS/nova/gx9_natmenu.inc" \
+   "$WS/nova/gx9_natmenu_font.inc" \
    "$HERE/src/"
 cp "$WS/nova/inc/stdio.h" "$WS/nova/inc/string.h" "$HERE/src/inc/"
 cp "$WS/nova/stub/loader_stub.c" "$WS/nova/stub/og_usb_patch.c" "$HERE/src/stub/"
@@ -31,6 +33,8 @@ cp "$WS/nova/build_nova.sh" \
    "$WS/nova/mk_nova_sdcard.py" \
    "$WS/nova/patch_gx9_loader.py" \
    "$WS/nova/run_nova.sh" \
+   "$WS/nova/run_nova_natmenu.sh" \
+   "$WS/tools/build_gx9_natmenu.py" \
    "$WS/tools/"*gx9_nd*.py \
    "$WS/tools/"*gx9_is*.py \
    "$WS/tools/check_gx9_v102_steady_usb.py" \
@@ -68,11 +72,15 @@ for f in GX9LDR.BIN NOVAZH.BIN NOVALUTS.BIN GX9_NOVA_Loader.apk \
     cp "$WS/_build/gx9_nova/$f" "$HERE/release_assets/"
   fi
 done
-for f in GX9-NOVA-v1.0.2.zip GX9-NOVA-v1.0.2.zip.sha256; do
+for f in GX9-NOVA-v1.0.2.zip GX9-NOVA-v1.0.2.zip.sha256 \
+         GX9-NOVA-v1.0.2A.zip GX9-NOVA-v1.0.2A.zip.sha256; do
   if [ -f "$WS/dist/$f" ]; then
     cp "$WS/dist/$f" "$HERE/release_assets/"
   fi
 done
+if [ -f "$WS/_build/gx9_nova/releases/1.0.2A/GX9LDR.BIN" ]; then
+  cp "$WS/_build/gx9_nova/releases/1.0.2A/GX9LDR.BIN" "$HERE/release_assets/GX9LDR-v1.0.2A.BIN"
+fi
 
 echo "==> Running clean-room pre-push audit (checking for unexpected binaries)..."
 BAD=$(find "$HERE" -path "$HERE/release_assets" -prune -o -path "$HERE/.git" -prune -o -type f \( -name "GX9__*.bin" -o -name "program*.bin" -o -name "*.img" -o -name "*.RW2" -o -name "*.keystore" -o -name "*.key" -o -name "*.pem" \) -print)

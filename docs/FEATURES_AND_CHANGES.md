@@ -2,7 +2,12 @@
 
 **English** | [简体中文](zh/FEATURES_AND_CHANGES.md)
 
-This document lists **every menu item currently present in `gx9-nova` (all 7 tabs)**, followed by a complete record of **every feature removed, simplified, or renamed compared to upstream GX80/GX85 NOVA**.
+This document lists **every feature present in `gx9-nova`** (covering both the latest **`v1.0.2A` 6-Category Native Stock-Menu Fusion Edition** and the classic **`v1.0.2` 7-Tab Card Edition**), followed by a complete record of **every feature removed, simplified, or renamed compared to upstream GX80/GX85 NOVA**.
+
+> [!TIP]
+> **`v1.0.2A` (Native Stock-Menu Fusion Edition) Hierarchy & Slimming Summary**:
+> - `v1.0.2A` retains 100% of the 24 GX9-exclusive imaging & stabilization features below while reorganizing them directly inside Panasonic's stock `MENU` (7th root icon **`✨`**) into **6 high-cohesion categories** (`Colour & Film`, `Tone & Grain`, `Video & Bitrate`, `Exposure & Shutter`, `Viewfinder & Display`, `Operation & System`);
+> - Strips `~360 KB` of legacy card UI code, 3D physical canister textures, and 197 KB of unused fonts/icons, and retires the redundant **`Open NOVA with`** and **`Touch control`** menu rows (both dual entry and full touch/drag remain permanently active). See **[NATIVE_MENU_1.0.2A.md](NATIVE_MENU_1.0.2A.md)** for the full 6-category map and 14 simulator screenshots.
 
 ---
 
