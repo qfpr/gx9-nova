@@ -70,6 +70,7 @@
 > **不修改原始固件 · 不需要刷机 · 零变砖风险（NO FIRMWARE MODIFICATION — NO FLASHING REQUIRED — ZERO BRICK RISK）**
 > - `gx9-nova` **绝不修改相机原始固件**，**绝不擦写机身内部 NAND 闪存**，**绝不触碰出厂传感器/五轴防抖校准分区**。所有代码均从 SD 卡加载并 **100% 运行于易失性内存（RAM）** 中；随时抠出电池等待 2~3 秒，即可立刻恢复 **100% 纯原厂状态**。
 > - **只要不拔电池，正常开关机不会丢失 NOVA**：通过电脑或安卓手机引导一次写入内存后，借助 GX9 原厂 DRAM 自刷新浅休眠机制，**只要不拔出电池（且电池未彻底耗尽），日常拨开关关机再开机 NOVA 都会一直保留**，无需每次开关机都插线重连，且关机待机 **0% 额外耗电**。
+> - **进阶可选 · 支持固化「永久 SD 卡自启动底座」（拔换电池免重连电脑/手机）**：如果你希望**拔掉电池充电、更换备用电池后开机也能 100% 自动从 SD 卡加载 NOVA**，仓库现已附带零原厂字节的本地自构建套件 **[perm_installer/](perm_installer/README.md)**（仅植入 `1,016 B` 纯软浮点 SD 引导桩，内置**拔卡即原厂、按住 `DISP.` 冷开机安全模式、硬件热重启防死循环熔断、以及随时免电脑一键 100% 恢复官方出厂原版 `restore_stock`** 四重硬件兜底）。
 
 **面向 Panasonic LUMIX DC-GX9（DC-GX7 Mark III，固件 V1.5）的硬件加速胶片模拟、实时 3D LUT、机内硬件数字 ND（`ND2–ND8`）、4:3 30p 片门全开（Open Gate）、专业曝光工具、独立安卓 USB-OTG 手机引导器，以及完整硬件级 GX9 QEMU 虚拟相机仿真器。**
 
@@ -140,7 +141,8 @@
 > [!TIP]
 > ![松下实时 LUT](https://img.shields.io/badge/%E9%87%8D%E7%A3%85-%E6%9D%BE%E4%B8%8B%E5%AE%98%E6%96%B9%E5%AE%9E%E6%97%B6_LUT_%E7%9B%B4%E8%AF%BB_%28.cube%29-FF6B35?style=flat-square) **直读松下俱乐部 / LUMIX Lab 官方实时 LUT 与自定义 `.cube`**：将任意 `17³ / 33³ / 65³` 标准 `.cube` 改名为 8.3 短名 `.CUB` 放入 `SD:/LUTS/`，机内自动编译为 Venus 引擎原生 **9×9×9 硬件 3D LUT**，实时取景、直出 JPEG、4K / 片门全开录像全链路硬件加速！（详见下方 [SD 卡实时 LUT 启用教程](#使用松下官方实时-lut--自定义-cube-lutsd-卡直读教程)）
 
-- ![零变砖风险](https://img.shields.io/badge/%E5%AE%89%E5%85%A8-100%25_%E7%BA%AF%E5%86%85%E5%AD%98_%C2%B7_%E5%85%8D%E5%88%B7%E6%9C%BA-2EA043?style=flat-square) **100% 纯内存、免刷机、零变砖风险**：不改写机身任何闪存分区；抠电池 2~3 秒即恢复 100% 纯原厂。
+- ![零变砖风险](https://img.shields.io/badge/%E5%AE%89%E5%85%A8-100%25_%E7%BA%AF%E5%86%85%E5%AD%98_%C2%B7_%E5%85%8D%E5%88%B7%E6%9C%BA-2EA043?style=flat-square) **100% 纯内存、免刷机、零变砖风险**：不改写机身任何闪存分区；抠电池 2~3 秒即恢复 100% 纯原厂（默认纯内存引导模式）。
+  - ![可选固化底座](https://img.shields.io/badge/%E8%BF%9B%E9%98%B6%E5%8F%AF%E9%80%89-%E6%B0%B8%E4%B9%85_SD_%E5%8D%A1%E8%87%AA%E5%90%AF%E5%8A%A8%E5%9B%BA%E5%8C%96%E5%BA%95%E5%BA%A7-D97706?style=flat-square) **亦支持固化「永久 SD 卡自启动底座」（拔换电池免重连手机/电脑）**：需要频繁拔换电池的用户，可使用仓库附带的零原厂字节本地构建器 **[perm_installer/](perm_installer/README.md)**（Clean-Room BYOF V2，支持 macOS / Windows / Linux 一键向导）：固化后只要 SD 卡内有 `GX9LDR.BIN` 换电池开机即自动加载，拔卡/删文件即 100% 原厂，且随时可通过 `restore_stock` 免电脑按回放键 `[▶]` 一键 100% 恢复官方出厂固件（详细操作见 **[永久 SD 卡自启动固化底座教程](perm_installer/README.md)**）。
 - ![零待机耗电](https://img.shields.io/badge/%E7%BB%AD%E8%88%AA-%E4%B8%8D%E6%8B%94%E7%94%B5%E6%B1%A0%E6%8C%81%E4%B9%85%E9%A9%BB%E7%95%99_%C2%B7_0%25_%E5%BE%85%E6%9C%BA%E8%80%97%E7%94%B5-0969DA?style=flat-square) **不拔电池即持久驻留，关机零额外耗电**：GX9 拨 `OFF` 时原厂本身就走 DRAM 浅休眠保电，NOVA 随内存秒唤醒，关机待机耗电与原厂 100% 一致。
 - ![硬件加速](https://img.shields.io/badge/%E7%A1%AC%E4%BB%B6-Venus_Engine_3D_LUT_%E4%B8%8E_ISP-8250DF?style=flat-square) **全走 Venus Engine 硬件管线**：3D LUT、色调曲线、胶片颗粒、分离色调、黑白彩色滤镜、有机画质与超精细 JPEG 量化表全部交给松下原生 ISP/JPEG 硬件电路完成，不靠 CPU 软算拖慢取景。
 - ![全平台引导器](https://img.shields.io/badge/%E5%85%A8%E5%B9%B3%E5%8F%B0%E5%BC%95%E5%AF%BC-Android_%2F_macOS_%E9%80%9A%E7%94%A8_%2F_Win_%2F_Linux-BF3989?style=flat-square) **全平台零依赖独立引导器（免装 Python / libusb）**：提供 **安卓 OTG 手机端（29 KB APK）**、**macOS 通用版（Apple Silicon + Intel，原生 IOKit）**、**Windows x64（`.exe`，原生 WinUSB）** 与 **Linux（`x64 / arm64` 静态二进制）**，均内置完整引导代码与逐字节回读校验。
@@ -156,6 +158,7 @@
 | **[docs/zh/NATIVE_MENU_1.0.2A.md](docs/zh/NATIVE_MENU_1.0.2A.md)** | **V1.0.2A 最新：松下原厂菜单原生融合轻量版专题文档——14 张仿真机全界面截图、`~360 KB` 瘦身字节明细、`60 Hz` VBlank 丝滑切屏原理与 6 大分类全部调整清单** |
 | **[docs/zh/STEADY_AND_USB_SERVICE.md](docs/zh/STEADY_AND_USB_SERVICE.md)** | **V1.0.2 新增：半按手抖提示、波谷快门、USB 工程模式专题指南与 NOVA 触屏内存池修复实测解析** |
 | **[docs/zh/DIGITAL_ND.md](docs/zh/DIGITAL_ND.md)** | **V1.0.1 新增：机内硬件数字 ND（`ND2–ND8`）专题指南——使用方法、`1/15s~1/50s` 拍水黄金甜点、物理局限性与 17 轮底层逆向攻坚详解** |
+| **[perm_installer/README.md](perm_installer/README.md)** | **进阶可选：永久 SD 卡自启动固化底座（Clean-Room BYOF V2）——拔换电池免插线自动加载、四重硬件防砖兜底、免电脑一键恢复 100% 官方出厂原版完整教程（附 [底层技术与安全架构](perm_installer/docs/ARCHITECTURE_AND_SAFETY.md)）** |
 | [docs/zh/FEATURES_AND_CHANGES.md](docs/zh/FEATURES_AND_CHANGES.md) | 全部 7 个菜单页逐项功能清单 + 相对原版 GX80 NOVA 的移除/精简/改名对照表 |
 | [docs/zh/EMULATOR.md](docs/zh/EMULATOR.md) | GX9 QEMU 硬件级仿真器原理详解、**macOS / Linux / Windows 编译与启动指南**及完整键盘/鼠标交互键位表 |
 | [docs/zh/ANDROID_LOADER.md](docs/zh/ANDROID_LOADER.md) | 独立安卓 USB-OTG 引导器 App 安装、使用与源码编译指南 |
@@ -305,6 +308,7 @@
 
 ### 日常使用、更新版本与恢复 100% 纯原厂
 - **正常开关机不会丢失 NOVA**：引导一次后，只要**不拔电池**，平时拨开关 `OFF`/`ON` 都会秒唤醒 NOVA，不用重复插线。
+- **进阶可选 · 固化「永久 SD 卡自启动底座」（换电池免重连手机/电脑）**：若经常拔换备用电池、希望彻底免插线自动加载，可按 **[perm_installer/README.md](perm_installer/README.md)** 在本地一键构建并刷入永久 SD 引导底座；安装底座后，今后升级新版 `GX9LDR.BIN` 也无需再插 USB 线，覆盖卡内 `GX9LDR.BIN` → 拔电池 5 秒 → 装回电池开机即自动加载，且随时可用 `restore_stock` 免电脑恢复 100% 官方出厂原版。
 - **彻底恢复 100% 纯原厂（不加载 NOVA）**：关机 → **抠出电池等 2~3 秒** → 装回电池正常开机即可（即使 SD 卡里留着 `GX9LDR.BIN` 也不会加载）。
 - **升级新版 `GX9LDR.BIN` 必读**：覆盖 SD 卡里的 `GX9LDR.BIN` 后，**务必先抠一次电池等 2~3 秒**清掉浅休眠里的旧版内存，再重新引导一次即可生效。
 - **电池待机功耗评估**：拨 `OFF` 关机待机与自动黑屏休眠均为 **0% 额外耗电**；亮屏取景拍摄额外功耗 **< 0.5%**，体感无差别。
@@ -365,6 +369,6 @@
 
 - **上游致谢**：本项目基于 **frxncyyy** 及社区贡献者开发的 [frxncyyy/nova](https://github.com/frxncyyy/nova)。
 - **社区灵感致谢**：特别致谢 **[FuchaZ/gx9-nova-lab](https://github.com/FuchaZ/gx9-nova-lab)** 在 GX9 极简无黑底水平仪/半高直方图与取景快捷调色交互方向上的探索与启发（相关功能在本仓库中均以洁净室方式独立设计与实现）。
-- **零原厂固件声明**：本仓库**仅包含原创源码、脚本与文档**，不包含、不分发任何松下原厂固件、ROM 转储或受版权保护的资源。
+- **零原厂固件声明**：本仓库**仅包含原创源码、脚本与文档**（含零原厂字节、零松下密钥的本地互操作构建套件 `perm_installer/`，可随时运行 `python3 perm_installer/verify_cleanroom.py` 一键审计验证），不包含、不分发任何松下原厂固件、ROM 转储或受版权保护的资源。
 - **免责声明**：本项目为非商业独立社区研究项目，使用风险自担。“Panasonic” 与 “LUMIX” 为松下控股株式会社注册商标，本项目与松下无任何关联。
 - **开源协议**：遵循 **MIT License + Commons Clause v1.0**（免费供个人与社区使用，**禁止商业售卖**，详见 [LICENSE](LICENSE)）。

@@ -1,0 +1,13 @@
+# Never commit owner's local firmware, camera-extracted keys, or rebuilt .bin packages!
+*.local.json
+gx9_camera_material*.json
+GX9__V15.bin
+GX9__V15.BIN
+GX7MK3V15.bin
+*.upd
+*.UPD
+*.zip
+out/
+__pycache__/
+*.pyc
+.DS_Store

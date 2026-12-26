@@ -29,6 +29,12 @@ __pycache__/
 *.MP4
 *.mp4
 GX9__*.bin
+GX7MK3V15.bin
+*.upd
+*.UPD
+*.local.json
+gx9_camera_material*.json
+perm_installer/out/
 program*.bin
 gx9_flash*.bin
 gx9_nvram*.bin
