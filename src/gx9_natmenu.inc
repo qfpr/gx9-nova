@@ -533,8 +533,15 @@ extern void gx9_feat_arm_autosave(void);
 /* ONLY flush SD card files in stable idle Live View (NEVER while any menu is open or closing!) */
 static void nm_idle_lv_save_tick(uint32_t keys)
 {
+    static uint16_t s2_holdoff = 0u;
+    if ((keys & 0x02u) || p_recording()) {
+        s2_holdoff = 300u; /* 3.0s quiet window after Full-Shutter photo capture or video rec */
+    } else if (s2_holdoff > 0u) {
+        s2_holdoff--;
+    }
     if (!g_nm_pos_dirty && !g_nm_cfg_dirty) return;
-    if (g_nm_open || g_nm_pulse_ticks > 0u || keys != 0u) return;
+    if (s2_holdoff > 0u) return;
+    if (g_nm_open || gx9_float_is_open() || g_nm_pulse_ticks > 0u || keys != 0u) return;
     if (!p_plain_shooting() || g_plain_stable_ticks < 40u || p_recording()) return;
     if (*(volatile uint8_t *)0x0611D1CCu != 5u) return; /* RTOS SD Drive 0 must be mounted */
 
@@ -960,7 +967,7 @@ static void nm_rebuild_items(void)
     }
     case 1u: { /* 2. 影调与颗粒 (11 pure image-quality items, submenus grouped neatly at top) */
         static const char *const k_cat1[] = {
-            "Tone tuner", "Colour mixer", "分离色调", "Cinelike D 平坦曲线",
+            "Tone tuner", "Colour mixer", "分离色调", "Cinelike 电影曲线",
             "黑白滤镜", "Grain (photos)", "高感颗粒减弱",
             "Texture (video / live)", "有机画质", "JPEG 画质", "锁定色温"
         };
@@ -1884,6 +1891,9 @@ void gx9_natmenu_touch(int x864, int y480, int st)
                 g_nm_drag_slider = 1u;
                 nm_set_int_from_x(x864);
             }
+        } else if (y480 > py + 126 && x864 >= px + pw / 2 - 80 && x864 <= px + pw / 2 + 80) {
+            g_nm_ov = NM_OV_NONE; /* Tap on 'SET 确定 / SET OK' confirms & closes popup */
+            g_need_redraw = 1u;
         }
         return;
     }
@@ -2177,18 +2187,7 @@ int gx9_natmenu_tick(uint32_t *key_status, uint32_t keys, uint32_t rising)
         return 1;
     }
 
-    /* DISP. live-view peek toggle (useful while tuning sliders / WB / looks) */
-    if (rising & K_DISP) {
-        if (!g_nm_over_stock || g_nm_ov == NM_OV_INT) {
-            g_nm_peek ^= 1u;
-            if (g_nm_peek) {
-                io->nova_osd_pa = 0u;
-                gx9_natmenu_commit_plane6_hw(gx9_natmenu_stock_osd_pa());
-            } else {
-                g_need_redraw = 1u;
-            }
-        }
-    }
+    /* Note: K_DISP peek disabled in native stock-menu fusion mode (Live View tuning uses Quick Floating Card) */
 
     /* Hold-to-repeat for UP / DOWN (or LEFT / RIGHT inside NM_OV_INT slider) */
     int8_t hold_dir = 0;
@@ -2799,7 +2798,7 @@ static void nm_draw_overlays_osd(void)
         fmt_int(mbuf, it->max);
         g_textb_r(&F_SM, tx - px + tw, 20, mbuf, RGB(115, 115, 115), 0);
         g_textb_c(&F_SM, pw / 2, 20,
-                  en ? "DISP. Live Preview   SET OK" : "DISP. 预览   SET 确定",
+                  en ? "SET OK" : "SET 确定",
                   RGB(205, 205, 205), 0);
         g_band(g_band_buf, 0, 48);
         g_noclip();

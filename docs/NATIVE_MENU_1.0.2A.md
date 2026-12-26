@@ -104,7 +104,7 @@ Every visual element in `v1.0.2A` was measured pixel-for-pixel against raw Plane
 | **Primary Font & Icon Pack** (`asset_blob`) | `134,272 B` | **`35,165 B`** | **`-73.8%` (`99,107 B` removed)**: Strips 84 unused Material icons & 10 unused legacy fonts, keeping only 3 compact fonts for the Live-View Quick Card & HUD capsules |
 | **S9 Vector Pictogram Pack** (`asset_blob_s9`) | `100,668 B` | **`3,020 B`** | **`-97.0%` (`97,648 B` removed)**: Strips 75 unused large pictograms, keeping only active rail & category vector icons |
 | **Total Legacy UI Code & Graphics Pruned** | `~396.9 KB` | **`~40.4 KB`** | **`~356.5 KB` (`~360 KB`) of legacy UI & graphic bloat eliminated** |
-| **New Native Stock-Menu Engine + Embedded `34 px` Font** | — | `gx9_natmenu.inc` + `457`-glyph `34 px` 4-bit RLE font (`~328 KB` `.rodata`) | Zero-SD-latency self-contained menu rendering while keeping total `GX9LDR.BIN` at a lean **`1,324,244 B` (`1.26 MB`)** |
+| **New Native Stock-Menu Engine + Embedded `34 px` Font** | — | `gx9_natmenu.inc` + `457`-glyph `34 px` 4-bit RLE font (`~328 KB` `.rodata`) | Zero-SD-latency self-contained menu rendering while keeping total `GX9LDR.BIN` at a lean **`1,337,556 B` (`1.28 MB`)** |
 
 - **Zero ThreadX Stack Bloat & Static `0 VFP` Hardware Safety Gate**:
   - Glyph/icon decode scratch buffers (`g_nm_glyph_buf`, `g_nm_icon_buf`) reside in static `.bss` (`0` large stack frames on `Task 0x08` or AVIO hooks);
@@ -147,7 +147,7 @@ flowchart LR
 | **`Touch control` Row** | Dedicated toggle row | **Removed from menu; full touch enabled by default** (row tap, rail switch, scrollbar step, slider drag, `0` `EVM Pool 0x44` leaks) |
 | **`USB Mode / Shake HUD / Valley Shutter`** | Blind tap-to-cycle rows | **Upgraded to native Panasonic vertical `IT_CHOICE` popups** showing all choices clearly |
 | **Dependent Child Settings** | Always bright white even when parent feature was OFF | **Panasonic Linked Dimming**: grays out `ND alignment` (`Digital ND=OFF`), `Outside the frame` (`Frame guide=OFF`), `Frequency` (`Synchro Scan=OFF`), and `Film variant` (`--` when unavailable) with explanatory toast |
-| **Hold `AF/AE LOCK` vs. Screen Lock** | Early slim draft collided with screen lock | **Cleanly separated**: Hold `AF/AE LOCK` (~0.4 s) always opens the Live-View Quick Floating Card; `Screen & Key Lock` unlocks reliably via **Hold `MENU` (~0.6 s)** |
+| **Hold `AF/AE LOCK` vs. Screen Lock** | Early slim draft collided with screen lock | **Cleanly separated + upgraded 4-Tab Live-View Floating Card**: Hold `AF/AE LOCK` (~0.4 s) opens `Recipe \| Film \| LUT \| Tone` (real-time WYSIWYG Live-View tuning for Tone Tuner, 8-Band HSV `±60°` Colour Mixer Saturation & Hue, Split Toning, B&W Filter, Texture & AWB Lock; redundant `DISP. Live Preview` removed from main-menu popups); `Screen & Key Lock` unlocks via **Hold `MENU` (~0.6 s)** |
 | **`Version & Body Info`** | Occupied a separate top-level tab | Placed at the end of `Operation & System`, rendered in **authentic pure-black Panasonic `Version Disp.` style** with orange badges (`Ver.1.0.2A`, `Ver.1.5`, hardware shutter count, live battery `% + V`) |
 
 ### 2. Full 6-Category Menu Map (`v1.0.2A`)
@@ -155,7 +155,7 @@ flowchart LR
 | 2nd-Level Category | Items (Top to Bottom) |
 |---|---|
 | **1. `Colour & Film`** (`色彩与胶片`)<br>*(8 items — 1 single page)* | `▶ Look` · `▶ Live LUT` · `▶ Film Recipes` · `Strength` · `Film variant` · `Film WB` · `WB warmth` · `WB tint` |
-| **2. `Tone & Grain`** (`影调与颗粒`)<br>*(11 items — submenus grouped at top)* | `▶ Tone tuner` · `▶ Colour mixer` · `▶ Split Toning` · `Cinelike D Flat Curve` · `B&W colour filter` · `Grain (photos)` · `ISO Grain Atten` · `Texture (video / live)` · `Organic IQ` · `Super-Fine JPEG (95%/98%)` · `Lock AWB` |
+| **2. `Tone & Grain`** (`影调与颗粒`)<br>*(11 items — submenus grouped at top)* | `▶ Tone tuner` · `▶ Colour mixer` · `▶ Split Toning` · `Cinelike curve (OFF / Cinelike D / Cinelike V)` · `B&W colour filter` · `Grain (photos)` · `ISO Grain Atten` · `Texture (video / live)` · `Organic IQ` · `Super-Fine JPEG (95%/98%)` · `Lock AWB` |
 | **3. `Video & Bitrate`** (`视频与码率`)<br>*(8 items — 1 single page)* | `Remove 29:59 limit` · `4K bitrate (Stock 100M/125M/150M/200M)` · `FHD 60p bitrate (Stock 28M/42M)` · `Open Gate (4:3 30p)` · `4K 24p (True 24.00p)` · `V-Log View Assist` · `Synchro Scan` · `Frequency` |
 | **4. `Exposure & Shutter`** (`曝光与快门`)<br>*(10 items)* | `Exposure comp. in M` · `ETTR Highlight Protect` · `Digital ND (ND2–ND8)` · `ND alignment (Handheld/Tripod/Background)` · `Gyro Valley Shutter (OFF/Smart Slow SS/Always 300ms/Short 120ms)` · `Min. shutter speed` · `ISO Auto min. (photo)` · `ISO Auto max. (photo)` · `ISO Auto max. (video)` · `▶ Exposure offset adjust` |
 | **5. `Viewfinder & Display`** (`取景辅助与显示`)<br>*(12 items)* | `Frame guide` · `Outside the frame` · `Safe area` · `Composition Guides` · `Half-Press Shake HUD (OFF/Standard/Relaxed/Sensitive)` · `Battery Readout` · `Status chip in live view` · `Red frame while recording` · `Silent Shutter Flash` · `Clean level gauge` · `Compact histogram` · `▶ Night mode (LCD/EVF)` |
@@ -166,7 +166,7 @@ flowchart LR
 ## 7. Installation, Upgrading & Running the Emulator
 
 ### 1. Installing or Upgrading on Real DC-GX9 V1.5 Hardware
-1. Download **`GX9-NOVA-v1.0.2A.zip`** and copy `SD/GX9LDR.BIN`, `SD/NOVAZH.BIN`, and `SD/NOVALUTS.BIN` to the root of your SD card *(upgrading from `v1.0.1` or `v1.0.2` only requires overwriting **`GX9LDR.BIN`**, `1,324,244` bytes, `SHA-256: 24760f42c95f52d93ab8d7f95ef1f550eddbb474e4e589166431a0074c8e4def`; keep `NOVAZH.BIN` and `NOVALUTS.BIN` on the card as `NOVAZH.BIN` is used by the Live-View `AF/AE LOCK` Floating Card and HUD chips)*.
+1. Download **`GX9-NOVA-v1.0.2A.zip`** and copy `SD/GX9LDR.BIN`, `SD/NOVAZH.BIN`, and `SD/NOVALUTS.BIN` to the root of your SD card *(upgrading from `v1.0.1` or `v1.0.2` only requires overwriting **`GX9LDR.BIN`**, `1,337,556` bytes, `SHA-256: 6e94dfd110684af60171ae0083f6f85548885cc6fa823ac02d700b17951745b2`; keep `NOVAZH.BIN` and `NOVALUTS.BIN` on the card as `NOVAZH.BIN` is used by the Live-View `AF/AE LOCK` Floating Card and HUD chips)*.
 2. Power the camera **OFF**, **remove the battery for 5–10 seconds** to clear previous DRAM self-refresh state, reinsert the battery and SD card, and load NOVA once via the Android USB-OTG APK or Desktop RAM Loader.
 3. Press `MENU`, select the 7th root tab **`✨`**, and verify **`NOVA Firmware [Ver.1.0.2A]`** under `Operation & System → Version & Body Info`.
 
