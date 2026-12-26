@@ -23,10 +23,17 @@ public final class Gx9Protocol {
     };
 
     public static final int STUB_ADDR      = 0x04760000;
+    public static final int PERM_STUB_ADDR = 0x04762000;
     public static final int COLD_BOOT_ADDR = 0x04760E00;
     public static final int STUB_STAT_ADDR = 0x047601F0;
     public static final int MBOX_ISP_ADDR  = 0x11510000;
     public static final int MBOX_IO_ADDR   = 0x11518000;
+
+    /* 8-byte Thumb-2 veneer @ 0x04760000 -> 0x04762001 so cold_boot.bin never collides with 0x04760200 veneers */
+    public static final byte[] STUB_JUMP_V2 = new byte[] {
+        (byte) 0xDF, (byte) 0xF8, 0x00, (byte) 0xF0,
+        0x01, 0x20, 0x76, 0x04
+    };
 
     public static final byte[] WRITE_ACK = new byte[] {
         0x08, 0x00, (byte) 0xFF, 0x01,

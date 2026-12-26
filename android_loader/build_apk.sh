@@ -25,10 +25,16 @@ for tool in "$JAVA_HOME/bin/javac" "$JAVA_HOME/bin/java" "$JAVA_HOME/bin/keytool
   fi
 done
 
-STUB_BIN="$OUT_DIR/loader_stub.bin"
+STUB_BIN="$HERE/firmware_bins/loader_stub_perm.bin"
+if [ ! -f "$STUB_BIN" ] && [ -f "$ROOT/_build/gx9_perm_install/loader_stub_perm.bin" ]; then
+  STUB_BIN="$ROOT/_build/gx9_perm_install/loader_stub_perm.bin"
+fi
+if [ ! -f "$STUB_BIN" ] && [ -f "$HERE/../perm_installer/payload/loader_stub_perm.bin" ]; then
+  STUB_BIN="$HERE/../perm_installer/payload/loader_stub_perm.bin"
+fi
 COLD_BIN="$HERE/firmware_bins/cold_boot.bin"
 if [ ! -f "$STUB_BIN" ]; then
-  echo "ERROR: $STUB_BIN not found. Run 'bash nova/build_nova.sh' first." >&2
+  echo "ERROR: V2 loader_stub_perm.bin not found." >&2
   exit 1
 fi
 if [ ! -f "$COLD_BIN" ]; then
@@ -45,27 +51,39 @@ javac -d "$STAGE/test" \
   "$HERE/test/Gx9ProtocolSelfTest.java"
 
 JAVA_OUT=$(java -cp "$STAGE/test" Gx9ProtocolSelfTest)
-python3 - <<'PYEOF' "$ROOT" "$JAVA_OUT"
-import sys
+python3 - <<'PYEOF' "$ROOT" "$JAVA_OUT" "$STUB_BIN" "$COLD_BIN"
+import hashlib, sys
 from pathlib import Path
 
 root = Path(sys.argv[1])
 java_out = dict(line.split("=", 1) for line in sys.argv[2].strip().splitlines())
+stub_b = Path(sys.argv[3]).read_bytes()
+cold_b = Path(sys.argv[4]).read_bytes()
+
+assert len(stub_b) == 1016 and hashlib.sha256(stub_b).hexdigest() == "5cd5f9bfa6137c4a88aac871a339ed43f07d7cdf44696748c13f3eaae71f1080", (
+    f"Refusing non-V2 loader_stub_perm.bin (len={len(stub_b)}, sha256={hashlib.sha256(stub_b).hexdigest()})"
+)
+assert len(cold_b) == 136 and hashlib.sha256(cold_b).hexdigest() == "d2d07eb522b7b0e35eea02de134120bccb8fabf3b13bfe20e804c7b1e90bacab", (
+    f"Unexpected cold_boot.bin (len={len(cold_b)})"
+)
 
 sys.path.insert(0, str(root / "nova-zh-cn" / "installer" / "project"))
 sys.path.insert(0, str(root / "nova"))
 from gx80_usb_probe import read_packet
 from gx80_policy_probe import packet
-from gx9_ram_inject import encode_thumb_bl, COLD_HOOK_ADDR, COLD_BOOT_ADDR, SERVICE
+from gx9_ram_inject import encode_thumb_bl, COLD_HOOK_ADDR, COLD_BOOT_ADDR, KEY_HOOK_ADDR, SERVICE
 
 exp_bl = encode_thumb_bl(COLD_HOOK_ADDR, COLD_BOOT_ADDR).hex()
+exp_perm_bl = encode_thumb_bl(KEY_HOOK_ADDR, 0x04762000).hex()
 exp_rd = read_packet(SERVICE + 0x03F6D000).hex()
-exp_wr = packet(SERVICE + 0x04760000, 0xB5F8).hex()
+exp_wr = packet(SERVICE + 0x04762000, 0xB5F8).hex()
 
 assert java_out["COLD_BL"] == exp_bl, f"COLD_BL mismatch: {java_out['COLD_BL']} != {exp_bl}"
+assert java_out["PERM_BL_V2"] == exp_perm_bl and exp_perm_bl == "acf1f5f1", f"PERM_BL_V2 mismatch: {java_out['PERM_BL_V2']}"
+assert java_out["STUB_JUMP_V2"] == "dff800f001207604", f"STUB_JUMP_V2 mismatch: {java_out['STUB_JUMP_V2']}"
 assert java_out["READ_PKT"] == exp_rd, f"READ_PKT mismatch!"
 assert java_out["WRITE_PKT"] == exp_wr, f"WRITE_PKT mismatch: {java_out['WRITE_PKT']} != {exp_wr}"
-print("  [Protocol Gate] Verified 100% byte-for-byte parity with gx9_ram_inject.py / gx80_usb_probe.py / gx80_policy_probe.py")
+print("  [Protocol & V2 Payload Gate] Verified 100% V2 (0x04762000, 1016B, sha256=5cd5f9bf...) & protocol parity")
 PYEOF
 
 echo "==> [2/5] Generating app icon & staging firmware assets..."
@@ -105,7 +123,7 @@ png = (
 open(sys.argv[1], "wb").write(png)
 PYEOF
 
-cp "$STUB_BIN" "$STAGE/assets/loader_stub.bin"
+cp "$STUB_BIN" "$STAGE/assets/loader_stub_perm.bin"
 cp "$COLD_BIN" "$STAGE/assets/cold_boot.bin"
 
 echo "==> [3/5] Compiling resources & Java sources..."

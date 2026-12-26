@@ -21,12 +21,15 @@
 #define COLD_HOOK_ADDR  0x03F6D3E8u
 #define KEY_HOOK_ADDR   0x041B5C12u
 #define STUB_ADDR       0x04760000u
+#define PERM_STUB_ADDR  0x04762000u
 #define COLD_BOOT_ADDR  0x04760E00u
 #define STUB_STAT_ADDR  0x047601F0u
 #define MBOX_IO_ADDR    0x11518000u
 
 static const uint8_t COLD_ORIG_INSN[4] = { 0x12, 0xF3, 0x5F, 0xFD };
 static const uint8_t KEY_ORIG_INSN[4]  = { 0xFF, 0xF7, 0x48, 0xFE };
+/* 8-byte Thumb-2 veneer @ 0x04760000 -> 0x04762001 so cold_boot.bin never collides with 0x04760200 veneers */
+static const uint8_t STUB_JUMP_V2[8]   = { 0xDF, 0xF8, 0x00, 0xF0, 0x01, 0x20, 0x76, 0x04 };
 static const uint8_t WRITE_ACK[16]     = {
     0x08, 0x00, 0xFF, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 };
@@ -253,9 +256,12 @@ static int run_self_test(void) {
     }
 
     if (GX9_LOADER_STUB_LEN < 128 || (GX9_LOADER_STUB_LEN & 1u) != 0u ||
-        GX9_COLD_BOOT_LEN < 64 || (GX9_COLD_BOOT_LEN & 1u) != 0u) {
-        fprintf(stderr, "FAIL: invalid embedded payload sizes (%zu, %zu)\n",
-                (size_t)GX9_LOADER_STUB_LEN, (size_t)GX9_COLD_BOOT_LEN);
+        GX9_COLD_BOOT_LEN < 64 || (GX9_COLD_BOOT_LEN & 1u) != 0u ||
+        GX9_STOCK_KEY_BLK_LEN != 1024u || GX9_CUSTOM_PUBKEY_LEN != 64u ||
+        GX9_PUBKEY_BLK_ADDR + GX9_PUBKEY_BLK_OFF != GX9_PUBKEY_ADDR) {
+        fprintf(stderr, "FAIL: invalid embedded payload sizes (%zu, %zu, %zu, %zu)\n",
+                (size_t)GX9_LOADER_STUB_LEN, (size_t)GX9_COLD_BOOT_LEN,
+                (size_t)GX9_STOCK_KEY_BLK_LEN, (size_t)GX9_CUSTOM_PUBKEY_LEN);
         return 1;
     }
 
@@ -264,19 +270,29 @@ static int run_self_test(void) {
     print_hex(bl, 4);
     printf("\n  Embedded loader_stub.bin : %zu bytes\n", (size_t)GX9_LOADER_STUB_LEN);
     printf("  Embedded cold_boot.bin   : %zu bytes\n", (size_t)GX9_COLD_BOOT_LEN);
+    printf("  Embedded stock key blk   : %zu bytes @ 0x%08x (pubkey @ 0x%08x)\n",
+           (size_t)GX9_STOCK_KEY_BLK_LEN, GX9_PUBKEY_BLK_ADDR, GX9_PUBKEY_ADDR);
+    printf("  Embedded custom pubkey   : ");
+    print_hex(GX9_CUSTOM_PUBKEY, 8);
+    printf("...");
+    print_hex(GX9_CUSTOM_PUBKEY + 56, 8);
+    printf(" (%zu bytes)\n", (size_t)GX9_CUSTOM_PUBKEY_LEN);
     return 0;
 }
 
 static void print_help(const char *prog) {
-    printf("gx9-nova-loader (%s)\n", gx9_platform_name());
-    printf("Pure-RAM tear-free NOVA injector for LUMIX DC-GX9 V1.5 (USB 04DA:2370)\n\n");
+    printf("gx9-nova-loader v1.2 (%s, V2 @ 0x04762000)\n", gx9_platform_name());
+    printf("Pure-RAM tear-free NOVA injector & firmware pubkey tool for LUMIX DC-GX9 V1.5 (USB 04DA:2370)\n\n");
     printf("Usage:\n");
-    printf("  %s              Auto-inject NOVA into RAM (default when double-clicked)\n", prog);
-    printf("  %s --inject     Pure-RAM tear-free inject (no interactive pause)\n", prog);
-    printf("  %s --check      Read-only check of GX9 V1.5 RAM hooks & payloads\n", prog);
-    printf("  %s --status     Read live NOVA mailboxes & hook counters\n", prog);
-    printf("  %s --self-test  Verify protocol packets & embedded payloads offline\n", prog);
-    printf("  %s --help       Show this help message\n", prog);
+    printf("  %s                   Auto-inject NOVA into RAM (default when double-clicked)\n", prog);
+    printf("  %s --inject          Pure-RAM tear-free inject (no interactive pause)\n", prog);
+    printf("  %s --check           Read-only check of GX9 V1.5 RAM hooks & payloads\n", prog);
+    printf("  %s --status          Read live NOVA mailboxes & hook counters\n", prog);
+    printf("  %s --check-pubkey    Read-only check of ECDSA P-256 pubkey @ 0x04622BAA\n", prog);
+    printf("  %s --unlock-pubkey   Patch RAM 0x04622BAA to custom P-256 pubkey (for step1_key flash)\n", prog);
+    printf("  %s --restore-pubkey  Restore RAM 0x04622BAA back to official Panasonic P-256 pubkey\n", prog);
+    printf("  %s --self-test       Verify protocol packets & embedded payloads offline\n", prog);
+    printf("  %s --help            Show this help message\n", prog);
 }
 
 static void pause_if_interactive(int interactive) {
@@ -290,7 +306,10 @@ static void pause_if_interactive(int interactive) {
 int main(int argc, char **argv) {
     gx9_console_init();
 
-    enum { MODE_INJECT, MODE_CHECK, MODE_STATUS, MODE_SELFTEST } mode = MODE_INJECT;
+    enum {
+        MODE_INJECT, MODE_CHECK, MODE_STATUS, MODE_SELFTEST,
+        MODE_CHECK_PUBKEY, MODE_UNLOCK_PUBKEY, MODE_RESTORE_PUBKEY
+    } mode = MODE_INJECT;
     int interactive = (argc == 1);
 
     if (argc > 1) {
@@ -300,6 +319,12 @@ int main(int argc, char **argv) {
             mode = MODE_CHECK;
         } else if (strcmp(argv[1], "--status") == 0) {
             mode = MODE_STATUS;
+        } else if (strcmp(argv[1], "--check-pubkey") == 0) {
+            mode = MODE_CHECK_PUBKEY;
+        } else if (strcmp(argv[1], "--unlock-pubkey") == 0) {
+            mode = MODE_UNLOCK_PUBKEY;
+        } else if (strcmp(argv[1], "--restore-pubkey") == 0) {
+            mode = MODE_RESTORE_PUBKEY;
         } else if (strcmp(argv[1], "--self-test") == 0) {
             mode = MODE_SELFTEST;
         } else if (strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0) {
@@ -317,9 +342,9 @@ int main(int argc, char **argv) {
     }
 
     printf("============================================================\n");
-    printf("  gx9-nova 纯内存引导器 / Pure-RAM NOVA Loader\n");
+    printf("  gx9-nova v1.2 纯内存引导器 / Pure-RAM NOVA Loader v1.2 (V2)\n");
     printf("  Target : LUMIX DC-GX9 (DC-GX7 Mark III) V1.5 (04DA:2370)\n");
-    printf("  Host   : %s (100%% RAM-only · 零刷机风险)\n", gx9_platform_name());
+    printf("  Host   : %s (100%% RAM-only · V2 @ 0x04762000 隔离引导)\n", gx9_platform_name());
     printf("============================================================\n\n");
 
     char err[512] = {0};
@@ -343,8 +368,10 @@ int main(int argc, char **argv) {
     if (mode == MODE_STATUS) {
         uint8_t io_raw[80];
         uint8_t exc_raw[16];
+        uint8_t v2_raw[1024];
         if (ram_read(usb, MBOX_IO_ADDR, io_raw, sizeof(io_raw), err, sizeof(err)) != 0 ||
-            ram_read(usb, STUB_STAT_ADDR, exc_raw, sizeof(exc_raw), err, sizeof(err)) != 0) {
+            ram_read(usb, STUB_STAT_ADDR, exc_raw, sizeof(exc_raw), err, sizeof(err)) != 0 ||
+            ram_read(usb, PERM_STUB_ADDR, v2_raw, sizeof(v2_raw), err, sizeof(err)) != 0) {
             fprintf(stderr, "[ERROR] RAM read failed: %s\n", err);
             rc = 2;
         } else {
@@ -356,23 +383,139 @@ int main(int argc, char **argv) {
             printf("ISP  hook: calls=%u last_img=0x%08x types=0x%x\n", io[13], io[14], io[15]);
             printf("TP   hook: total=%u intercepted=%u last=0x%08x\n", io[16], io[17], io[18]);
             printf("GX9EXC   : 0x%08x\n", exc[3]);
+            for (size_t off = 0; off + 32 <= sizeof(v2_raw); off += 4) {
+                if (get_u32_le(v2_raw + off) == 0x54534C47u) {
+                    int32_t  gst  = (int32_t)get_u32_le(v2_raw + off + 4);
+                    uint32_t gtck = get_u32_le(v2_raw + off + 8);
+                    int32_t  gerr = (int32_t)get_u32_le(v2_raw + off + 16);
+                    uint32_t gsz  = get_u32_le(v2_raw + off + 20);
+                    printf("GLST (V2): state=%d ticks=%u last_err=%d file_size=%u\n", gst, gtck, gerr, gsz);
+                    break;
+                }
+            }
         }
         gx9_usb_close(usb);
         pause_if_interactive(interactive);
         return rc;
     }
 
-    uint8_t cold_bl[4];
-    encode_thumb_bl(COLD_HOOK_ADDR, COLD_BOOT_ADDR, cold_bl);
+    if (mode == MODE_CHECK_PUBKEY || mode == MODE_UNLOCK_PUBKEY || mode == MODE_RESTORE_PUBKEY) {
+        uint8_t blk[1024];
+        uint8_t key_cur_insn[4];
+        uint8_t expected_custom_blk[1024];
+        uint8_t perm_bl_v2[4];
+        uint8_t perm_bl_v1[4];
+        memcpy(expected_custom_blk, GX9_STOCK_KEY_BLK, 1024);
+        memcpy(expected_custom_blk + GX9_PUBKEY_BLK_OFF, GX9_CUSTOM_PUBKEY, 64);
+        encode_thumb_bl(KEY_HOOK_ADDR, PERM_STUB_ADDR, perm_bl_v2);
+        encode_thumb_bl(KEY_HOOK_ADDR, STUB_ADDR, perm_bl_v1);
 
-    uint8_t key_cur[4], cold_cur[4];
+        printf("[*] 正在读取 GX9 V1.5 固件验签公钥块 (0x%08x, 1 KiB)...\n", GX9_PUBKEY_BLK_ADDR);
+        if (ram_read(usb, GX9_PUBKEY_BLK_ADDR, blk, 1024, err, sizeof(err)) != 0 ||
+            ram_read(usb, KEY_HOOK_ADDR, key_cur_insn, 4, err, sizeof(err)) != 0) {
+            fprintf(stderr, "[错误 / ERROR] 读取内存失败: %s\n", err);
+            gx9_usb_close(usb);
+            pause_if_interactive(interactive);
+            return 2;
+        }
+
+        int is_official  = (memcmp(blk, GX9_STOCK_KEY_BLK, 1024) == 0);
+        int is_custom    = (memcmp(blk, expected_custom_blk, 1024) == 0);
+        int hook_stock   = (memcmp(key_cur_insn, KEY_ORIG_INSN, 4) == 0);
+        int hook_perm_v2 = (memcmp(key_cur_insn, perm_bl_v2, 4) == 0);
+        int hook_perm_v1 = (memcmp(key_cur_insn, perm_bl_v1, 4) == 0);
+
+        printf("  0x%08x (pubkey) : %s\n", GX9_PUBKEY_ADDR,
+               is_official ? "OFFICIAL_PANASONIC (官方原厂公钥)" :
+               (is_custom  ? "CUSTOM_PROJECT_KEY (自定义项目公钥·已就绪)" : "MISMATCH (未知数据)"));
+        printf("  0x%08x (hook  ) : %s\n", KEY_HOOK_ADDR,
+               hook_stock   ? "STOCK (原厂未安装永久启动)" :
+               (hook_perm_v2 ? "SD_LOADER_V2_INSTALLED (已安装永久 SD 启动 V2 @ 0x04762000)" :
+               (hook_perm_v1 ? "SD_LOADER_V1_LEGACY (旧版 0x04760000，建议升级 V2)" : "OTHER")));
+
+        if (mode == MODE_CHECK_PUBKEY) {
+            gx9_usb_close(usb);
+            pause_if_interactive(interactive);
+            return (is_official || is_custom) ? 0 : 2;
+        }
+
+        if (mode == MODE_UNLOCK_PUBKEY) {
+            if (is_custom) {
+                printf("\n[✓] 自定义项目公钥已经就绪，无需重复写入！\n");
+                printf(">>> 保持相机开机不断电 -> 拔掉 USB 线 -> 插入含 step1_key/GX9__V15.bin 的 SD 卡 -> 按回放键 [▶] 点「是」刷入。\n");
+                gx9_usb_close(usb);
+                pause_if_interactive(interactive);
+                return 0;
+            }
+            if (!is_official) {
+                fprintf(stderr, "\n[拒绝 / REFUSING] 0x%08x 处 1 KiB 块与原厂 GX9 V1.5 不完全匹配，拒绝写入！\n",
+                        GX9_PUBKEY_BLK_ADDR);
+                gx9_usb_close(usb);
+                pause_if_interactive(interactive);
+                return 2;
+            }
+            printf("\n[1/2] 写入 64 字节自定义 P-256 公钥至 RAM 0x%08x (仅内存，断电复原)...\n", GX9_PUBKEY_ADDR);
+            if (ram_write_bytes(usb, GX9_PUBKEY_ADDR, GX9_CUSTOM_PUBKEY, 64, 0, 32, err, sizeof(err)) != 0 ||
+                ram_read(usb, GX9_PUBKEY_BLK_ADDR, blk, 1024, err, sizeof(err)) != 0 ||
+                memcmp(blk, expected_custom_blk, 1024) != 0) {
+                fprintf(stderr, "\n[错误 / ERROR] 公钥写入或 1 KiB 全块回读校验失败: %s\n", err);
+                gx9_usb_close(usb);
+                pause_if_interactive(interactive);
+                return 2;
+            }
+            printf("\n\n[2/2] 成功 / SUCCESS! 1 KiB 全块回读校验 100%% 一致（周围 960 字节零改动）！\n");
+            printf(">>> 请保持相机开机不断电，拔掉 USB 数据线：\n");
+            printf("    1. 将 step1_key/GX9__V15.bin 放入 SD 卡根目录插入相机\n");
+            printf("    2. 按回放键 [▶]，选择「是」开始版本升级，等待自动完成\n");
+            printf("    3. 完成后再放入 step2_loader/GX9__V15.bin 按回放键 [▶] 刷入永久 SD 启动\n");
+            gx9_usb_close(usb);
+            pause_if_interactive(interactive);
+            return 0;
+        }
+
+        /* MODE_RESTORE_PUBKEY */
+        if (is_official) {
+            printf("\n[✓] RAM 0x%08x 已是松下官方原厂公钥，无需恢复。\n", GX9_PUBKEY_ADDR);
+            gx9_usb_close(usb);
+            pause_if_interactive(interactive);
+            return 0;
+        }
+        if (!is_custom) {
+            fprintf(stderr, "\n[拒绝 / REFUSING] 0x%08x 处 1 KiB 块与自定义公钥状态不匹配，拒绝写入！\n",
+                    GX9_PUBKEY_BLK_ADDR);
+            gx9_usb_close(usb);
+            pause_if_interactive(interactive);
+            return 2;
+        }
+        printf("\n[1/2] 恢复 64 字节松下官方公钥至 RAM 0x%08x...\n", GX9_PUBKEY_ADDR);
+        if (ram_write_bytes(usb, GX9_PUBKEY_ADDR, GX9_STOCK_KEY_BLK + GX9_PUBKEY_BLK_OFF, 64,
+                            0, 32, err, sizeof(err)) != 0 ||
+            ram_read(usb, GX9_PUBKEY_BLK_ADDR, blk, 1024, err, sizeof(err)) != 0 ||
+            memcmp(blk, GX9_STOCK_KEY_BLK, 1024) != 0) {
+            fprintf(stderr, "\n[错误 / ERROR] 恢复官方公钥或回读校验失败: %s\n", err);
+            gx9_usb_close(usb);
+            pause_if_interactive(interactive);
+            return 2;
+        }
+        printf("\n\n[2/2] 成功 / SUCCESS! RAM 0x%08x 已 100%% 恢复为松下官方公钥。\n", GX9_PUBKEY_ADDR);
+        gx9_usb_close(usb);
+        pause_if_interactive(interactive);
+        return 0;
+    }
+
+    uint8_t cold_bl[4], perm_bl_v2_chk[4];
+    encode_thumb_bl(COLD_HOOK_ADDR, COLD_BOOT_ADDR, cold_bl);
+    encode_thumb_bl(KEY_HOOK_ADDR, PERM_STUB_ADDR, perm_bl_v2_chk);
+
+    uint8_t key_cur[4], cold_cur[4], jmp_cur[8];
     uint8_t stub_cur[GX9_LOADER_STUB_LEN];
     uint8_t cbt_cur[GX9_COLD_BOOT_LEN];
 
     printf("[*] 正在读取 GX9 V1.5 内存状态 / Checking GX9 V1.5 RAM...\n");
     if (ram_read(usb, KEY_HOOK_ADDR, key_cur, 4, err, sizeof(err)) != 0 ||
         ram_read(usb, COLD_HOOK_ADDR, cold_cur, 4, err, sizeof(err)) != 0 ||
-        ram_read(usb, STUB_ADDR, stub_cur, GX9_LOADER_STUB_LEN, err, sizeof(err)) != 0 ||
+        ram_read(usb, STUB_ADDR, jmp_cur, 8, err, sizeof(err)) != 0 ||
+        ram_read(usb, PERM_STUB_ADDR, stub_cur, GX9_LOADER_STUB_LEN, err, sizeof(err)) != 0 ||
         ram_read(usb, COLD_BOOT_ADDR, cbt_cur, GX9_COLD_BOOT_LEN, err, sizeof(err)) != 0) {
         fprintf(stderr, "[错误 / ERROR] 读取内存失败: %s\n", err);
         gx9_usb_close(usb);
@@ -389,9 +532,13 @@ int main(int argc, char **argv) {
     else if (memcmp(cold_cur, cold_bl, 4) == 0) printf("ARMED\n");
     else { print_hex(cold_cur, 4); printf("\n"); }
 
-    printf("  0x%08x (%3zuB) : %s\n", STUB_ADDR, (size_t)GX9_LOADER_STUB_LEN,
+    printf("  0x%08x (  8B) : %s\n", STUB_ADDR,
+           is_all_ff(jmp_cur, 8) ? "EMPTY(0xFF)" :
+           (memcmp(jmp_cur, STUB_JUMP_V2, 8) == 0 ? "V2_TRAMPOLINE" : "OTHER"));
+
+    printf("  0x%08x (%4zuB) : %s\n", PERM_STUB_ADDR, (size_t)GX9_LOADER_STUB_LEN,
            is_all_ff(stub_cur, GX9_LOADER_STUB_LEN) ? "EMPTY(0xFF)" :
-           (memcmp(stub_cur, GX9_LOADER_STUB, GX9_LOADER_STUB_LEN) == 0 ? "LOADED" : "OTHER"));
+           (memcmp(stub_cur, GX9_LOADER_STUB, GX9_LOADER_STUB_LEN) == 0 ? "LOADED (V2)" : "OTHER"));
 
     printf("  0x%08x (%3zuB) : %s\n\n", COLD_BOOT_ADDR, (size_t)GX9_COLD_BOOT_LEN,
            is_all_ff(cbt_cur, GX9_COLD_BOOT_LEN) ? "EMPTY(0xFF)" :
@@ -405,10 +552,19 @@ int main(int argc, char **argv) {
 
     /* MODE_INJECT */
     if (memcmp(cold_cur, cold_bl, 4) == 0 &&
+        memcmp(jmp_cur, STUB_JUMP_V2, 8) == 0 &&
         memcmp(stub_cur, GX9_LOADER_STUB, GX9_LOADER_STUB_LEN) == 0 &&
         memcmp(cbt_cur, GX9_COLD_BOOT, GX9_COLD_BOOT_LEN) == 0) {
         printf("[✓] NOVA 引导程序已经就绪！无需重复写入。\n");
         printf(">>> 请拔掉 USB 线，在相机屏幕上轻点一下即可启动 NOVA！\n");
+        gx9_usb_close(usb);
+        pause_if_interactive(interactive);
+        return 0;
+    }
+
+    if (memcmp(key_cur, perm_bl_v2_chk, 4) == 0) {
+        printf("[✓] 相机已刷入永久 SD 启动固件 (V2 @ 0x04762000)，无需再通过电脑注入内存！\n");
+        printf(">>> 直接拔掉 USB 线，将 NOVA 文件放入 SD 卡开机即可自动加载。\n");
         gx9_usb_close(usb);
         pause_if_interactive(interactive);
         return 0;
@@ -422,21 +578,25 @@ int main(int argc, char **argv) {
         return 2;
     }
 
-    size_t total_steps = (GX9_LOADER_STUB_LEN / 2) + (GX9_COLD_BOOT_LEN / 2) + 2;
+    size_t total_steps = (GX9_LOADER_STUB_LEN / 2) + 4 + (GX9_COLD_BOOT_LEN / 2) + 2;
     size_t step_off = 0;
 
-    printf("[1/4] 写入 loader_stub.bin (%zu B -> 0x%08x)...\n",
-           (size_t)GX9_LOADER_STUB_LEN, STUB_ADDR);
-    if (ram_write_bytes(usb, STUB_ADDR, GX9_LOADER_STUB, GX9_LOADER_STUB_LEN,
+    printf("[1/4] 写入 loader_stub_perm.bin (%zu B -> 0x%08x + 8B 跳板 -> 0x%08x)...\n",
+           (size_t)GX9_LOADER_STUB_LEN, PERM_STUB_ADDR, STUB_ADDR);
+    if (ram_write_bytes(usb, PERM_STUB_ADDR, GX9_LOADER_STUB, GX9_LOADER_STUB_LEN,
                         step_off, total_steps, err, sizeof(err)) != 0 ||
-        ram_read(usb, STUB_ADDR, stub_cur, GX9_LOADER_STUB_LEN, err, sizeof(err)) != 0 ||
-        memcmp(stub_cur, GX9_LOADER_STUB, GX9_LOADER_STUB_LEN) != 0) {
+        ram_write_bytes(usb, STUB_ADDR, STUB_JUMP_V2, 8,
+                        step_off + (GX9_LOADER_STUB_LEN / 2), total_steps, err, sizeof(err)) != 0 ||
+        ram_read(usb, PERM_STUB_ADDR, stub_cur, GX9_LOADER_STUB_LEN, err, sizeof(err)) != 0 ||
+        ram_read(usb, STUB_ADDR, jmp_cur, 8, err, sizeof(err)) != 0 ||
+        memcmp(stub_cur, GX9_LOADER_STUB, GX9_LOADER_STUB_LEN) != 0 ||
+        memcmp(jmp_cur, STUB_JUMP_V2, 8) != 0) {
         fprintf(stderr, "\n[错误 / ERROR] loader_stub 写入或回读校验失败: %s\n", err);
         gx9_usb_close(usb);
         pause_if_interactive(interactive);
         return 2;
     }
-    step_off += GX9_LOADER_STUB_LEN / 2;
+    step_off += (GX9_LOADER_STUB_LEN / 2) + 4;
 
     printf("\n[2/4] 写入 cold_boot.bin (%zu B -> 0x%08x)...\n",
            (size_t)GX9_COLD_BOOT_LEN, COLD_BOOT_ADDR);
@@ -464,8 +624,9 @@ int main(int argc, char **argv) {
         return 2;
     }
 
-    printf("\n\n[4/4] 成功 / SUCCESS! 纯内存无撕裂注入完成（绝未触碰机身闪存）\n");
-    printf(">>> 现在可以拔掉 USB 线，在相机屏幕上轻点一下即可启动 NOVA！\n");
+    printf("\n\n[4/4] 成功 / SUCCESS! 纯内存 V2 无撕裂注入完成（绝未触碰机身闪存）\n");
+    printf(">>> 现在可以拔掉 USB 线，在标准取景画面轻点一下触摸屏并保持静止约 2 秒即可启动 NOVA！\n");
+    printf(">>> (若使用 V1.0.2A 融合菜单版，等待约 2 秒后按 MENU 键即可在左侧第 6 个图标进入 NOVA)\n");
     printf(">>> 只要不拔出电池，日常开关机 NOVA 都会自动保留。\n");
 
     gx9_usb_close(usb);

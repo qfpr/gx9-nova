@@ -11,23 +11,47 @@ WS=$(cd "$HERE/../.." && pwd)
 OUT="$WS/_build/gx9_nova"
 GEN_H="$HERE/gx9_payloads.h"
 
-STUB_BIN="$OUT/loader_stub.bin"
-COLD_BIN="$OUT/cold_boot.bin"
-if [ ! -f "$COLD_BIN" ] && [ -f "$WS/nova/android_loader/firmware_bins/cold_boot.bin" ]; then
-  COLD_BIN="$WS/nova/android_loader/firmware_bins/cold_boot.bin"
+STUB_BIN="$WS/nova/android_loader/firmware_bins/loader_stub_perm.bin"
+if [ ! -f "$STUB_BIN" ] && [ -f "$WS/_build/gx9_perm_install/loader_stub_perm.bin" ]; then
+  STUB_BIN="$WS/_build/gx9_perm_install/loader_stub_perm.bin"
+fi
+if [ ! -f "$STUB_BIN" ] && [ -f "$HERE/../perm_installer/payload/loader_stub_perm.bin" ]; then
+  STUB_BIN="$HERE/../perm_installer/payload/loader_stub_perm.bin"
+fi
+COLD_BIN="$WS/nova/android_loader/firmware_bins/cold_boot.bin"
+if [ ! -f "$COLD_BIN" ] && [ -f "$HERE/../android_loader/firmware_bins/cold_boot.bin" ]; then
+  COLD_BIN="$HERE/../android_loader/firmware_bins/cold_boot.bin"
 fi
 
 if [ ! -f "$STUB_BIN" ] || [ ! -f "$COLD_BIN" ]; then
-  echo "FATAL: Missing loader_stub.bin or cold_boot.bin. Run 'bash nova/build_nova.sh' first." >&2
+  echo "FATAL: Missing V2 loader_stub_perm.bin or cold_boot.bin." >&2
   exit 1
 fi
 
-echo "==> [1/5] Generating gx9_payloads.h from loader_stub.bin & cold_boot.bin..."
-python3 - "$STUB_BIN" "$COLD_BIN" "$GEN_H" <<'PY'
+echo "==> [1/5] Generating gx9_payloads.h from loader_stub.bin, cold_boot.bin & GX9 V1.5 key block..."
+python3 - "$STUB_BIN" "$COLD_BIN" "$WS/_build/gx9_full/program.bin" "$WS/nova-zh-cn/installer/project/keys/gx80_custom_p256.json" "$GEN_H" <<'PY'
 import hashlib, pathlib, sys
-stub_p, cold_p, out_p = map(pathlib.Path, sys.argv[1:4])
+stub_p, cold_p, prog_p, key_p, out_p = map(pathlib.Path, sys.argv[1:6])
+sys.path.insert(0, str(key_p.parent.parent))
+import gx80_sign
+
 stub = stub_p.read_bytes()
 cold = cold_p.read_bytes()
+assert len(stub) == 1016 and hashlib.sha256(stub).hexdigest() == "5cd5f9bfa6137c4a88aac871a339ed43f07d7cdf44696748c13f3eaae71f1080", (
+    f"Refusing non-V2 loader_stub_perm.bin (len={len(stub)})"
+)
+assert len(cold) == 136 and hashlib.sha256(cold).hexdigest() == "d2d07eb522b7b0e35eea02de134120bccb8fabf3b13bfe20e804c7b1e90bacab", (
+    f"Unexpected cold_boot.bin (len={len(cold)})"
+)
+prog = prog_p.read_bytes()
+assert hashlib.sha256(prog).hexdigest() == "72f1c9063ed462c6105f1f7ddfadef582d7c832a6aa394ce1e87a1790b03c65c", "program.bin SHA mismatch"
+
+stock_key_blk = prog[0x7A2800:0x7A2C00]
+assert len(stock_key_blk) == 1024
+priv_d = gx80_sign.keyfile(key_p)
+custom_pub = gx80_sign.pub_le(priv_d)
+assert len(custom_pub) == 64
+
 if len(stub) & 1:
     stub += b"\x00"
 if len(cold) & 1:
@@ -51,11 +75,20 @@ out = "\n".join([
     "",
     f"/* cold_boot.bin: {len(cold)} B, sha256={hashlib.sha256(cold).hexdigest()[:16]} */",
     fmt_array("GX9_COLD_BOOT", cold),
+    "",
+    f"/* GX9 V1.5 stock 1 KiB key block @ 0x04622800 (pubkey @ +0x3AA = 0x04622BAA), sha256={hashlib.sha256(stock_key_blk).hexdigest()[:16]} */",
+    "#define GX9_PUBKEY_BLK_ADDR 0x04622800u",
+    "#define GX9_PUBKEY_ADDR     0x04622BAAu",
+    "#define GX9_PUBKEY_BLK_OFF  0x3AAu",
+    fmt_array("GX9_STOCK_KEY_BLK", stock_key_blk),
+    "",
+    f"/* Custom project ECDSA P-256 public key (64 B LE X||Y), sha256={hashlib.sha256(custom_pub).hexdigest()[:16]} */",
+    fmt_array("GX9_CUSTOM_PUBKEY", custom_pub),
     "#endif /* GX9_PAYLOADS_H */",
     "",
 ])
 out_p.write_text(out, encoding="utf-8")
-print(f"  Generated {out_p.name}: loader_stub={len(stub)}B, cold_boot={len(cold)}B")
+print(f"  Generated {out_p.name}: loader_stub={len(stub)}B, cold_boot={len(cold)}B, stock_key_blk=1024B, custom_pub=64B")
 PY
 
 echo "==> [2/5] Building macOS Universal 2 (arm64 + x86_64, native IOKit)..."

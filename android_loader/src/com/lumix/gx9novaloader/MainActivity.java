@@ -152,14 +152,14 @@ public class MainActivity extends Activity {
 
         // Header
         TextView title = new TextView(this);
-        title.setText("GX9 NOVA 引导器");
+        title.setText("GX9 NOVA 引导器 v1.2 (V2)");
         title.setTextColor(Color.parseColor("#F4F4F7"));
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         root.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText("LUMIX DC-GX9 V1.5 · 免刷机纯内存 USB OTG 启动工具");
+        sub.setText("LUMIX DC-GX9 V1.5 · 免刷机纯内存 USB OTG 启动工具 (V2 @ 0x04762000)");
         sub.setTextColor(Color.parseColor("#9696A4"));
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         sub.setPadding(0, dp(4), 0, dp(12));
@@ -194,7 +194,7 @@ public class MainActivity extends Activity {
         guideBody.setText(
             "1. SD 卡根目录放好 GX9LDR.BIN / NOVAZH.BIN / NOVALUTS.BIN\n" +
             "2. 按住【回放 + AF/AE LOCK + 方向键右】开机进工程模式，插上手机 OTG 线（vivo 需在系统设置打开 OTG）\n" +
-            "3. 点下方「一键加载 NOVA」，完成后拔掉线并轻点相机屏幕即可启动");
+            "3. 点下方「一键加载 NOVA」，拔线后在标准取景画面轻点屏幕并保持静止约 2 秒完成启动（V1.0.2A 按 MENU 见第 6 个 ✨ 图标）");
         guideBody.setTextColor(Color.parseColor("#C8C8D2"));
         guideBody.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         guideBody.setLineSpacing(dp(3), 1.0f);
@@ -432,18 +432,29 @@ public class MainActivity extends Activity {
 
         worker.execute(() -> {
             try (Gx9UsbTransport usb = new Gx9UsbTransport(usbManager, dev)) {
-                byte[] stub = readAsset("loader_stub.bin");
+                byte[] stub = readAsset("loader_stub_perm.bin");
                 byte[] cold = readAsset("cold_boot.bin");
-                byte[] coldBl = Gx9Protocol.encodeThumbBl(Gx9Protocol.COLD_ENTRY_ADDR, Gx9Protocol.COLD_BOOT_ADDR);
+                if ((stub.length & 1) != 0) stub = Arrays.copyOf(stub, stub.length + 1);
+                if ((cold.length & 1) != 0) cold = Arrays.copyOf(cold, cold.length + 1);
+                byte[] coldBl   = Gx9Protocol.encodeThumbBl(Gx9Protocol.COLD_ENTRY_ADDR, Gx9Protocol.COLD_BOOT_ADDR);
+                byte[] permBlV2 = Gx9Protocol.encodeThumbBl(Gx9Protocol.KEY_ENTRY_ADDR, Gx9Protocol.PERM_STUB_ADDR);
 
                 byte[] keyCur  = usb.ramRead(Gx9Protocol.KEY_ENTRY_ADDR, 4);
                 byte[] coldCur = usb.ramRead(Gx9Protocol.COLD_ENTRY_ADDR, 4);
-                byte[] stubCur = usb.ramRead(Gx9Protocol.STUB_ADDR, stub.length);
+                byte[] jmpCur  = usb.ramRead(Gx9Protocol.STUB_ADDR, Gx9Protocol.STUB_JUMP_V2.length);
+                byte[] stubCur = usb.ramRead(Gx9Protocol.PERM_STUB_ADDR, stub.length);
                 byte[] cbtCur  = usb.ramRead(Gx9Protocol.COLD_BOOT_ADDR, cold.length);
                 byte[] mbox    = usb.ramRead(Gx9Protocol.MBOX_IO_ADDR, 32);
                 byte[] exc     = usb.ramRead(Gx9Protocol.STUB_STAT_ADDR, 16);
 
-                String keyState  = Arrays.equals(keyCur, Gx9Protocol.KEY_ORIG_BYTES) ? "ORIG (原厂)" : Gx9Protocol.toHex(keyCur);
+                boolean isPermV2 = Arrays.equals(keyCur, permBlV2);
+                boolean isV2Armed = Arrays.equals(coldCur, coldBl)
+                    && Arrays.equals(jmpCur, Gx9Protocol.STUB_JUMP_V2)
+                    && Arrays.equals(stubCur, stub)
+                    && Arrays.equals(cbtCur, cold);
+
+                String keyState  = Arrays.equals(keyCur, Gx9Protocol.KEY_ORIG_BYTES) ? "ORIG (原厂)"
+                                 : isPermV2 ? "PERM_V2 (已刷永久底座 @ 0x04762000)" : Gx9Protocol.toHex(keyCur);
                 String coldState = Arrays.equals(coldCur, Gx9Protocol.COLD_ORIG_BYTES) ? "ORIG (原厂)"
                                  : Arrays.equals(coldCur, coldBl) ? "ARMED (待轻触屏幕启动)" : Gx9Protocol.toHex(coldCur);
                 int ntchMagic = Gx9Protocol.getU32LE(mbox, 0);
@@ -451,16 +462,30 @@ public class MainActivity extends Activity {
 
                 appendLog(String.format(Locale.US, "0x%08X (key ) : %s", Gx9Protocol.KEY_ENTRY_ADDR, keyState));
                 appendLog(String.format(Locale.US, "0x%08X (cold) : %s", Gx9Protocol.COLD_ENTRY_ADDR, coldState));
-                appendLog(String.format(Locale.US, "0x%08X (%dB): %s", Gx9Protocol.STUB_ADDR, stub.length,
-                    Arrays.equals(stubCur, stub) ? "LOADED" : "EMPTY/OTHER"));
+                appendLog(String.format(Locale.US, "0x%08X (  8B): %s", Gx9Protocol.STUB_ADDR,
+                    Arrays.equals(jmpCur, Gx9Protocol.STUB_JUMP_V2) ? "V2_TRAMPOLINE" : "EMPTY/OTHER"));
+                appendLog(String.format(Locale.US, "0x%08X (%dB): %s", Gx9Protocol.PERM_STUB_ADDR, stub.length,
+                    Arrays.equals(stubCur, stub) ? "LOADED (V2)" : "EMPTY/OTHER"));
                 appendLog(String.format(Locale.US, "0x%08X (%dB): %s", Gx9Protocol.COLD_BOOT_ADDR, cold.length,
                     Arrays.equals(cbtCur, cold) ? "LOADED" : "EMPTY/OTHER"));
                 appendLog(String.format(Locale.US, "NTCH=0x%08X  GX9EXC=0x%08X", ntchMagic, gx9Exc));
 
+                for (int off = 0; off + 32 <= stubCur.length; off += 4) {
+                    if (Gx9Protocol.getU32LE(stubCur, off) == 0x54534C47) {
+                        int glstSt  = Gx9Protocol.getU32LE(stubCur, off + 4);
+                        int glstErr = Gx9Protocol.getU32LE(stubCur, off + 16);
+                        int glstSz  = Gx9Protocol.getU32LE(stubCur, off + 20);
+                        appendLog(String.format(Locale.US, "GLST state=%d last_err=%d size=%d", glstSt, glstErr, glstSz));
+                        break;
+                    }
+                }
+
                 if (ntchMagic == 0x4843544E) {
                     setBanner(true, "✅ NOVA 已在相机内存中运行！可直接拔线使用。", true);
-                } else if (Arrays.equals(coldCur, coldBl)) {
-                    setBanner(true, "✅ 引导已就绪！拔线后轻点一下相机屏幕即可启动 NOVA。", true);
+                } else if (isPermV2) {
+                    setBanner(true, "✅ 相机已刷入永久 SD 启动固件 (V2 @ 0x04762000)，无需 OTG 注入！直接拔线开机即可自动加载。", true);
+                } else if (isV2Armed) {
+                    setBanner(true, "✅ V2 引导已就绪！拔线后在标准取景画面轻点屏幕并保持静止约 2 秒即可启动 NOVA。", true);
                 } else if (Arrays.equals(keyCur, Gx9Protocol.KEY_ORIG_BYTES) &&
                            Arrays.equals(coldCur, Gx9Protocol.COLD_ORIG_BYTES)) {
                     setBanner(true, "✅ 相机处于标准 GX9 V1.5 原厂工程模式，可点击「一键加载 NOVA」。", true);
@@ -486,19 +511,32 @@ public class MainActivity extends Activity {
 
         worker.execute(() -> {
             try (Gx9UsbTransport usb = new Gx9UsbTransport(usbManager, dev)) {
-                byte[] stub = readAsset("loader_stub.bin");
+                byte[] stub = readAsset("loader_stub_perm.bin");
                 byte[] cold = readAsset("cold_boot.bin");
                 if ((stub.length & 1) != 0) stub = Arrays.copyOf(stub, stub.length + 1);
                 if ((cold.length & 1) != 0) cold = Arrays.copyOf(cold, cold.length + 1);
-                byte[] coldBl = Gx9Protocol.encodeThumbBl(Gx9Protocol.COLD_ENTRY_ADDR, Gx9Protocol.COLD_BOOT_ADDR);
+                byte[] coldBl   = Gx9Protocol.encodeThumbBl(Gx9Protocol.COLD_ENTRY_ADDR, Gx9Protocol.COLD_BOOT_ADDR);
+                byte[] permBlV2 = Gx9Protocol.encodeThumbBl(Gx9Protocol.KEY_ENTRY_ADDR, Gx9Protocol.PERM_STUB_ADDR);
 
                 byte[] keyCur  = usb.ramRead(Gx9Protocol.KEY_ENTRY_ADDR, 4);
                 byte[] coldCur = usb.ramRead(Gx9Protocol.COLD_ENTRY_ADDR, 4);
+                byte[] jmpCur  = usb.ramRead(Gx9Protocol.STUB_ADDR, Gx9Protocol.STUB_JUMP_V2.length);
+                byte[] stubCur = usb.ramRead(Gx9Protocol.PERM_STUB_ADDR, stub.length);
+                byte[] cbtCur  = usb.ramRead(Gx9Protocol.COLD_BOOT_ADDR, cold.length);
 
-                if (Arrays.equals(coldCur, coldBl)) {
-                    appendLog("引导钩子已挂载，无需重复写入");
-                    setProgressUi(100, "引导已就绪");
-                    setBanner(true, "✅ 引导已就绪！请拔掉 OTG 线，在相机屏幕上轻点一下即可启动 NOVA。", true);
+                if (Arrays.equals(coldCur, coldBl) &&
+                    Arrays.equals(jmpCur, Gx9Protocol.STUB_JUMP_V2) &&
+                    Arrays.equals(stubCur, stub) &&
+                    Arrays.equals(cbtCur, cold)) {
+                    appendLog("V2 引导钩子已完整挂载，无需重复写入");
+                    setProgressUi(100, "V2 引导已就绪");
+                    setBanner(true, "✅ V2 引导已就绪！请拔掉 OTG 线，在标准取景画面轻点屏幕并保持静止约 2 秒即可启动 NOVA。", true);
+                    return;
+                }
+                if (Arrays.equals(keyCur, permBlV2)) {
+                    appendLog("检测到相机已刷入永久 SD 启动固件 (V2 @ 0x04762000)，无需再通过手机注入内存");
+                    setProgressUi(100, "已安装永久启动 V2");
+                    setBanner(true, "✅ 相机已刷入永久 SD 启动固件 (V2 @ 0x04762000)，无需手机注入！直接拔线开机即可自动加载。", true);
                     return;
                 }
                 if (!Arrays.equals(keyCur, Gx9Protocol.KEY_ORIG_BYTES) ||
@@ -512,7 +550,7 @@ public class MainActivity extends Activity {
                         return;
                     }
                     String msg = String.format(Locale.US,
-                        "目标指令与 GX9 V1.5 原厂不一致，已安全中止！key=%s cold=%s",
+                        "目标指令与 GX9 V1.5 原厂不一致，已安全中止（如已加载过请先扣电池 2 秒清空内存）！key=%s cold=%s",
                         Gx9Protocol.toHex(keyCur), Gx9Protocol.toHex(coldCur));
                     appendLog("❌ " + msg);
                     setBanner(true, msg, false);
@@ -520,33 +558,40 @@ public class MainActivity extends Activity {
                     return;
                 }
 
-                int totalHalfwords = (stub.length + cold.length + coldBl.length) / 2;
+                int jmpLen = Gx9Protocol.STUB_JUMP_V2.length;
+                int totalHalfwords = (stub.length + jmpLen + cold.length + coldBl.length) / 2;
                 Gx9UsbTransport.ProgressCallback cb = (done, total) -> {
                     int pct = Math.min(99, (done * 100) / total);
-                    setProgressUi(pct, String.format(Locale.US, "正在写入内存引导 (%d / %d)...", done, total));
+                    setProgressUi(pct, String.format(Locale.US, "正在写入 V2 隔离内存引导 (%d / %d)...", done, total));
                 };
 
-                appendLog("[1/4] 写入 loader_stub.bin (" + stub.length + "B) -> 0x04760000 ...");
-                usb.ramWriteBytes(Gx9Protocol.STUB_ADDR, stub, cb, 0, totalHalfwords);
-                if (!Arrays.equals(usb.ramRead(Gx9Protocol.STUB_ADDR, stub.length), stub)) {
-                    throw new IOException("loader_stub 回读校验失败");
+                int stepOff = 0;
+                appendLog("[1/4] 写入 V2 loader_stub_perm.bin (" + stub.length + "B -> 0x04762000 + 8B 跳板 -> 0x04760000) ...");
+                usb.ramWriteBytes(Gx9Protocol.PERM_STUB_ADDR, stub, cb, stepOff, totalHalfwords);
+                stepOff += stub.length / 2;
+                usb.ramWriteBytes(Gx9Protocol.STUB_ADDR, Gx9Protocol.STUB_JUMP_V2, cb, stepOff, totalHalfwords);
+                stepOff += jmpLen / 2;
+                if (!Arrays.equals(usb.ramRead(Gx9Protocol.PERM_STUB_ADDR, stub.length), stub) ||
+                    !Arrays.equals(usb.ramRead(Gx9Protocol.STUB_ADDR, jmpLen), Gx9Protocol.STUB_JUMP_V2)) {
+                    throw new IOException("V2 loader_stub / 8B 跳板回读校验失败");
                 }
 
-                appendLog("[2/4] 写入 cold_boot.bin (" + cold.length + "B) -> 0x04760E00 ...");
-                usb.ramWriteBytes(Gx9Protocol.COLD_BOOT_ADDR, cold, cb, stub.length / 2, totalHalfwords);
+                appendLog("[2/4] 写入 cold_boot.bin (" + cold.length + "B -> 0x04760E00) ...");
+                usb.ramWriteBytes(Gx9Protocol.COLD_BOOT_ADDR, cold, cb, stepOff, totalHalfwords);
+                stepOff += cold.length / 2;
                 if (!Arrays.equals(usb.ramRead(Gx9Protocol.COLD_BOOT_ADDR, cold.length), cold)) {
                     throw new IOException("cold_boot 回读校验失败");
                 }
 
                 appendLog("[3/4] 挂载 0-Hz 触摸冷入口 0x03F6D3E8 (" + Gx9Protocol.toHex(coldBl) + ") ...");
-                usb.ramWriteBytes(Gx9Protocol.COLD_ENTRY_ADDR, coldBl, cb, (stub.length + cold.length) / 2, totalHalfwords);
+                usb.ramWriteBytes(Gx9Protocol.COLD_ENTRY_ADDR, coldBl, cb, stepOff, totalHalfwords);
                 if (!Arrays.equals(usb.ramRead(Gx9Protocol.COLD_ENTRY_ADDR, 4), coldBl)) {
                     throw new IOException("冷入口回读校验失败");
                 }
 
-                appendLog("[4/4] 🎉 全部写入并回读校验通过！（Flash 全程未触碰）");
-                setProgressUi(100, "加载成功！请拔线并轻点相机屏幕");
-                setBanner(true, "🎉 加载成功！\n请拔掉 OTG 数据线，在相机触摸屏上轻点一下即可启动 NOVA！", true);
+                appendLog("[4/4] 🎉 V2 隔离引导写入并逐字节回读校验通过！（Flash 全程未触碰）");
+                setProgressUi(100, "加载成功！请拔线并在取景画面轻点屏幕");
+                setBanner(true, "🎉 V2 引导加载成功！\n请拔掉 OTG 数据线，在标准取景画面轻点一下触摸屏并保持静止约 2 秒完成启动（V1.0.2A 按 MENU 见左下第 6 个 ✨ 图标）！", true);
             } catch (Exception e) {
                 appendLog("❌ 加载失败: " + e.getMessage());
                 setBanner(true, "加载失败：" + e.getMessage(), false);
