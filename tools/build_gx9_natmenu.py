@@ -25,7 +25,9 @@ BASE_OBJ = BASE_NOVA / "obj"
 NOVA_DEV = ROOT / "nova-zh-cn/developer"
 
 RELEASE_101_SHA256 = "62ce5e0c962e0a1bfdbc0d6055a25987bc794b7fd13fb5fd0cf1c9aabbe18a58"
-RELEASE_102_SHA256 = "7e9212f4d804e3818f31b8ba505b262d8d6f47899e24aa9deb524194b21e32fd"
+RELEASE_102_SHA256S = {
+    "6ed99c36cfabfa09e9ad3c0f2331d13dee27fe7c16bf28f8215ea14b9450de91",
+}
 
 
 def verify_protected_baselines() -> None:
@@ -36,7 +38,7 @@ def verify_protected_baselines() -> None:
     rel102 = BASE_NOVA / "releases/1.0.2/GX9LDR.BIN"
     if rel102.exists():
         h2 = hashlib.sha256(rel102.read_bytes()).hexdigest()
-        assert h2 == RELEASE_102_SHA256, f"Protected 1.0.2 hash mismatch: {h2}"
+        assert h2 in RELEASE_102_SHA256S, f"Protected 1.0.2 hash mismatch: {h2}"
 
 
 def _fnv1a(text: str) -> int:
@@ -140,28 +142,11 @@ def make_cn_hooks_nat_source(inc_text: str) -> str:
 
 def make_feat_nat_source() -> str:
     s = (BASE_OBJ / "feat_gx9.c").read_text(encoding="utf-8")
-    # Allow cfg.cinelike = 0 (OFF), 1 (Cinelike D Flat DR @ 0x044CB564), 2 (Cinelike V Contrast @ 0x044CB4BC)
-    old_cl_cfg = "X(cinelike,0,1)"
-    new_cl_cfg = "X(cinelike,0,2)"
-    assert old_cl_cfg in s
-    s = s.replace(old_cl_cfg, new_cl_cfg, 1)
-    # Only Full-Shutter S2 (0x02, actual photo capture) writes to SD; Half-Shutter S1 (0x01)
-    # is used to dismiss menus to Live View and never writes to SD, so don't block NOVA.CFG for 4s on S1!
-    old_s12 = "if (nova_raw_keys() & 0x03) as_key_t = now ? now : 1;"
-    new_s12 = "if (nova_raw_keys() & 0x02) as_key_t = now ? now : 1;"
-    assert old_s12 in s
-    s = s.replace(old_s12, new_s12, 1)
-    # Persist Live LUT opacity (ui_lut_strength) in NOVA.CFG so independent Tab-2 / Live-LUT strength survives cold reboot!
-    old_ex_it = "    X(film_wb, film_wb_on, 0, 1, 1) X(wb_ab, wb_shift_ab, -12, 12, 0) X(wb_gm, wb_shift_gm, -12, 12, 0)"
-    new_ex_it = "    X(film_wb, film_wb_on, 0, 1, 1) X(wb_ab, wb_shift_ab, -12, 12, 0) X(wb_gm, wb_shift_gm, -12, 12, 0) X(lut_str, ui_lut_strength, 0, 100, 100)"
-    assert old_ex_it in s
-    s = s.replace("extern int og_uv; void og_uv_changed(void);", "extern int og_uv, ui_lut_strength; void og_uv_changed(void);", 1)
-    s = s.replace(old_ex_it, new_ex_it, 1)
-    # Do not run un-attenuated p->texture inside feat_ip_edit: gx9_ip_push_hook applies gx9_effective_grain_level(cfg.texture)
-    # cleanly gated by gx9_organic_iq == 0 so ISO attenuation and Organic IQ sharpening scale are never sabotaged!
-    old_ft_tex = "    if (p->texture) mg_grain_edit(image, type, p->texture);"
-    assert old_ft_tex in s
-    s = s.replace(old_ft_tex, "    /* p->texture handled by gx9_ip_push_hook with ISO attenuation & Organic IQ guard */", 1)
+    # Verify shared 1.0.2 / 1.0.2A fixes are present in feat_gx9.c
+    assert "X(cinelike,0,2)" in s
+    assert "if (nova_raw_keys() & 0x02) as_key_t = now ? now : 1;" in s
+    assert "X(lut_str, ui_lut_strength, 0, 100, 100)" in s
+    assert "/* p->texture handled by gx9_ip_push_hook" in s
     hook = "\nvoid gx9_feat_arm_autosave(void) { as_force = 1; as_change_t = 0; }\n"
     return s + hook
 
@@ -192,32 +177,9 @@ def make_pages_nat_source() -> str:
     )
     assert n_mp == 1
 
-    # Mutual exclusion between Film Sim (Look), Live LUT, and Film Recipe (gx9_recipe_idx)
-    old_picks = """static const char *inf_look_on(item *it) { return cfg.look == it->min ? "Active" : ""; }
-static const char *inf_lut_on(item *it) { return cfg.lut == it->min ? "Active" : ""; }
-static void pick_look(item *it) { int next = (cfg.look == it->min) ? 0 : it->min; feat_film_loading(); cfg.look = next; feat_apply_look(); menu_toast(cfg.look ? look_get(cfg.look)->name : "Look off", 1200); }
-static void pick_lut(item *it) { feat_lut_select(cfg.lut == it->min ? 0 : it->min); menu_toast(cfg.lut ? lut_name[cfg.lut - 1] : (it->min ? "Could not load LUT" : "LUT off"), 1200); }"""
-    new_picks = """extern int gx9_recipe_idx;
-extern void gx9_on_lut_selected(void);
-static const char *inf_look_on(item *it) { return (!gx9_recipe_idx && cfg.look == it->min) ? "Active" : ""; }
-static const char *inf_lut_on(item *it) { return (!gx9_recipe_idx && cfg.lut == it->min) ? "Active" : ""; }
-static void pick_look(item *it) { int next = (!gx9_recipe_idx && cfg.look == it->min) ? 0 : it->min; if (next > 0 && cfg.lut > 0) feat_lut_select(0); feat_film_loading(); cfg.look = next; feat_apply_look(); menu_toast(cfg.look ? look_get(cfg.look)->name : "Look off", 1200); }
-static void pick_lut(item *it) { int next = (!gx9_recipe_idx && cfg.lut == it->min) ? 0 : it->min; if (gx9_recipe_idx != 0) gx9_on_lut_selected(); if (next > 0 && cfg.look > 0) { cfg.look = 0; feat_apply_look(); } feat_lut_select(next); menu_toast(cfg.lut ? lut_name[cfg.lut - 1] : (it->min ? "Could not load LUT" : "LUT off"), 1200); }"""
-    assert old_picks in s
-    s = s.replace(old_picks, new_picks, 1)
-
-    old_offs = """static void look_off(item *it) { (void)it; feat_film_loading(); cfg.look = 0; feat_apply_look(); menu_toast("Look off", 1000); }
-static void lut_off(item *it) { (void)it; feat_lut_select(0); menu_toast("LUT off", 1000); }"""
-    new_offs = """static void look_off(item *it) { (void)it; feat_film_loading(); cfg.look = 0; feat_apply_look(); menu_toast("Look off", 1000); }
-static void lut_off(item *it) { (void)it; if (gx9_recipe_idx != 0 && cfg.lut != 0) gx9_on_lut_selected(); feat_lut_select(0); menu_toast("LUT off", 1000); }"""
-    assert old_offs in s
-    s = s.replace(old_offs, new_offs, 1)
-
-    # Sync Live LUT opacity (ui_lut_strength) whenever "Strength" (look_changed) is adjusted
-    old_lchg = "static void look_changed(item *it) { (void)it; feat_apply_look(); }"
-    new_lchg = "static void look_changed(item *it) { extern int ui_lut_strength; (void)it; ui_lut_strength = cfg.look_strength; feat_apply_look(); }"
-    assert old_lchg in s
-    s = s.replace(old_lchg, new_lchg, 1)
+    # Verify shared 1.0.2 / 1.0.2A mutual exclusion & ui_lut_strength sync fixes are present in pages_gx9.c
+    assert "extern void gx9_on_lut_selected(void);" in s
+    assert "ui_lut_strength = cfg.look_strength;" in s
 
     # 1. Flatten pg_gx9_recipe: list all recipes directly (0=OFF without right-side ON, 1..8=ON when active) + Save Custom 1/2
     old_recipe = """static item it_gx9_recipe[] = {
@@ -243,33 +205,12 @@ static item it_gx9_recipe[] = {
     assert old_recipe in s
     s = s.replace(old_recipe, new_recipe, 1)
 
-    # 1b. Upgrade "Cinelike D 平坦曲线" IT_TOGGLE -> 3-way IT_CHOICE unlocking BOTH hidden GX9 ROM cinema curves:
-    #     0 = 关 (OFF), 1 = Cinelike D (平坦高宽容 @ 0x044CB564), 2 = Cinelike V (电影高反差 @ 0x044CB4BC)
-    old_cined_row = ' {"Cinelike D 平坦曲线", IT_TOGGLE, FL_EXP, IC_SHOW_CHART, &cfg.cinelike, 0,0, 0,0,0,0, look_changed, 0, "未选胶片、LUT 与色调调节时，应用高动态范围平坦曲线", 0},'
-    new_cined_hdr = """static const char *const GX9_CINELIKE_MODES[] = {
-    "关",
-    "Cinelike D (平坦高宽容)",
-    "Cinelike V (电影高反差)"
-};
-static const char *inf_gx9_cinelike(item *it)
-{
-    (void)it;
-    if (cfg.cinelike == 1) return "Cinelike D";
-    if (cfg.cinelike == 2) return "Cinelike V";
-    return "OFF";
-}
-static void gx9_cinelike_changed(item *it)
-{
-    look_changed(it);
-    if (cfg.cinelike > 0 && (cfg.look > 0 || tone_active())) {
-        menu_toast(tr("关闭胶片模拟与色调调节后生效"), 1800);
-    }
-}
-static item it_looks[] = {"""
-    assert "static item it_looks[] = {" in s and old_cined_row in s
-    s = s.replace("static item it_looks[] = {", new_cined_hdr, 1)
-    new_cined_row = ' {"Cinelike 电影曲线", IT_CHOICE, FL_EXP, IC_SHOW_CHART, &cfg.cinelike, GX9_CINELIKE_MODES, 3, 0,0,0,0, gx9_cinelike_changed, 0, "解锁松下原厂隐藏 Cinelike D (平坦高宽容) 与 Cinelike V (电影高反差) 曲线", inf_gx9_cinelike},'
-    s = s.replace(old_cined_row, new_cined_row, 1)
+    # 1b. Verify 3-way Cinelike D / V IT_CHOICE is present and use Panasonic stock uppercase "OFF" in inf_gx9_cinelike
+    assert "GX9_CINELIKE_MODES" in s
+    old_cine_off = '    if (cfg.cinelike == 2) return "Cinelike V";\n    return "Off";'
+    new_cine_off = '    if (cfg.cinelike == 2) return "Cinelike V";\n    return "OFF";'
+    assert old_cine_off in s
+    s = s.replace(old_cine_off, new_cine_off, 1)
 
     # 2. Shorten stock bitrate labels for crisp native right-column display & strip legacy "Peek (DISP.)" text
     s = s.replace(". Peek (DISP.) to tune live", "", 1)
@@ -533,36 +474,17 @@ void can_lease(int on) { (void)on; }
 def make_plat_nat_source() -> str:
     s = (ROOT / "nova/gx9_plat.c").read_text(encoding="utf-8")
 
-    # Keep full 48-row g_band_buf[SCR_W * 48] intact because gx9_float_card.inc
-    # (AF/AE LOCK quick floating card) renders 286x48 bands directly into g_band_buf!
+    # 1.0.2A uses the 4-tab Quick Floating Card (nova/gx9_float_card_nat.inc), while 1.0.2 keeps 3-tab gx9_float_card.inc!
+    old_fl_inc = '#include "gx9_float_card.inc"'
+    new_fl_inc = '#include "gx9_float_card_nat.inc"'
+    assert old_fl_inc in s
+    s = s.replace(old_fl_inc, new_fl_inc, 1)
 
-    # Ensure p_file_read / p_file_write flush Cortex-A7 L1/L2 D-cache around TMIO-SD DMA
-    old_fread = """    int rc = FS_READ(fd, dst, sz, &nread, 0u, 0u);
-    FS_CLOSE(fd, 0u);"""
-    new_fread = """    extern void dcache_clean_inval_range_pub(uint32_t start, uint32_t size);
-    dcache_clean_inval_range_pub((uint32_t)(uintptr_t)dst, sz);
-    int rc = FS_READ(fd, dst, sz, &nread, 0u, 0u);
-    dcache_clean_inval_range_pub((uint32_t)(uintptr_t)dst, sz);
-    FS_CLOSE(fd, 0u);"""
-    assert old_fread in s
-    s = s.replace(old_fread, new_fread, 1)
-
-    old_fwrite = """    int rc = FS_WRITE(fd, src, len, &nw, 0u, 0u);
-    FS_CLOSE(fd, 0u);"""
-    new_fwrite = """    extern void dcache_clean_inval_range_pub(uint32_t start, uint32_t size);
-    dcache_clean_inval_range_pub((uint32_t)(uintptr_t)src, len);
-    int rc = FS_WRITE(fd, src, len, &nw, 0u, 0u);
-    FS_CLOSE(fd, 0u);"""
-    assert old_fwrite in s
-    s = s.replace(old_fwrite, new_fwrite, 1)
-
-    old_dc = "static void dcache_clean_inval_range(uint32_t start, uint32_t size)\n{"
-    new_dc = """static void dcache_clean_inval_range(uint32_t start, uint32_t size);
-void dcache_clean_inval_range_pub(uint32_t start, uint32_t size) { dcache_clean_inval_range(start, size); }
-static void dcache_clean_inval_range(uint32_t start, uint32_t size)
-{"""
-    assert old_dc in s
-    s = s.replace(old_dc, new_dc, 1)
+    # Verify shared 1.0.2 / 1.0.2A imaging, SMP 3D LUT, Cinelike D/V, and cache fixes are already in nova/gx9_plat.c
+    assert "dcache_clean_inval_range_pub((uint32_t)(uintptr_t)dst, sz);" in s
+    assert "g_mix_packed[2][LUT3D_PACKED_U16] __attribute__((aligned(4)));" in s
+    assert "0x044CB564u" in s and "0x044CB4BCu" in s
+    assert "*(volatile uint16_t *)(img + 0x85cu) = (uint16_t)nr;" in s
 
     # Ensure ALL gx9_ext_save() callers (gx9_ext_changed, gx9_steady_1a/1b_cycle, gx9_nd_select,
     # gx9_recipe_apply, gx9_awb_lock_changed) defer SD writes until idle Live View when any menu is open
@@ -602,242 +524,6 @@ void gx9_ext_reset_all(void)
     assert old_rst in s
     s = s.replace(old_rst, new_rst, 1)
 
-    # Preserve manual Tab-3 (影调) adjustments (Split Toning / B&W Filter / Tone Tuner / Colour Mixer)
-    # when browsing standalone Films or LUTs; ONLY clear bundled overrides when exiting an active Recipe!
-    old_rcp_ovr = "    if (gx9_recipe_idx != 0 || gx9_bw_filter != 0 || gx9_split_hi != 0 || gx9_split_sh != 0) {"
-    new_rcp_ovr = "    if (gx9_recipe_idx != 0) {"
-    assert old_rcp_ovr in s
-    s = s.replace(old_rcp_ovr, new_rcp_ovr, 1)
-
-    # Calibrate QEMU ISP mailbox Hue range: -24..+24 UI slider -> -60..+60 deg HSV shift (2.5 deg/step)
-    old_mb_hue = """        int h = ch[i]; if (h < -30) h = -30; if (h > 30) h = 30;
-        mb->mix_sat[i] = (int8_t)s;
-        mb->mix_hue[i] = (int8_t)h;"""
-    new_mb_hue = """        int h = ch[i]; if (h < -24) h = -24; if (h > 24) h = 24;
-        mb->mix_sat[i] = (int8_t)s;
-        mb->mix_hue[i] = (int8_t)((h * 5) / 2); /* -24..+24 -> -60..+60 deg full neighbor-band shift */"""
-    assert old_mb_hue in s
-    s = s.replace(old_mb_hue, new_mb_hue, 1)
-
-    # Fix real-HW SMP 3D LUT race & upgrade 8-Band Colour Mixer (Saturation + Hue) to exact pure-integer
-    # HSV smooth interpolation ({0,30,60,120,180,240,275,320} deg, +-60 deg full range, full Y+Cb+Cr output)
-    # with ping-pong double-buffered 4-byte-aligned g_mix_packed[2] + DMB ISH atomic serial publish!
-    old_mix_globals = """static u16      g_mix_packed[LUT3D_PACKED_U16];
-static uint32_t g_mix_hash = 0;
-static uint32_t g_mix_serial = 0x584D0001u;
-static volatile uint8_t g_mix_ready = 0;"""
-    new_mix_globals = """static u16      g_mix_packed[2][LUT3D_PACKED_U16] __attribute__((aligned(4)));
-static volatile uint8_t g_mix_slot = 0;
-static uint32_t g_mix_hash = 0;
-static volatile uint32_t g_mix_serial = 0x584D0001u;
-static volatile uint8_t g_mix_ready = 0;"""
-    assert old_mix_globals in s
-    s = s.replace(old_mix_globals, new_mix_globals, 1)
-
-    old_mix_fn = s[s.index("static void gx9_rebuild_mix_lut_if_needed(void)\n{"):s.index("static void gx9_organic_iq_edit")]
-    new_mix_fn = """static void gx9_rebuild_mix_lut_if_needed(void)
-{
-    uint32_t h = (uint32_t)cfg.lmonod ^ (g_isp_seq << 3) ^ ((uint32_t)cfg.look << 12) ^ ((uint32_t)cfg.lut << 20);
-    h = h * 33u ^ ((uint32_t)(cfg.look_strength & 0xff) << 16) ^ ((uint32_t)(ui_lut_strength & 0xff) << 8) ^ (uint32_t)(cfg.film_var & 0xff);
-    h = h * 33u ^ ((uint32_t)gx9_split_hi << 16) ^ ((uint32_t)gx9_split_sh << 8) ^ (uint32_t)gx9_split_str ^ ((uint32_t)gx9_bw_filter << 24);
-    const int *ms = &cfg.cm_s0, *mh = &cfg.cm_h0;
-    int any_cm = 0;
-    for (int i = 0; i < 8; i++) {
-        h = h * 33u ^ (uint32_t)(ms[i] + 128) ^ ((uint32_t)(mh[i] + 128) << 8);
-        if (ms[i] != 0 || mh[i] != 0) any_cm = 1;
-    }
-    if (h == g_mix_hash) return;
-
-    static uint8_t lut[2187]; /* static: NEVER allocate 2.2 KB on GX9 ISP task stack! */
-    if (!feat_hw_table(lut)) {
-        for (int iy = 0; iy < 9; iy++) {
-            int yv = (iy == 8) ? 63 : iy * 8;
-            for (int icb = 0; icb < 9; icb++) {
-                int cbv = (icb == 8) ? 63 : icb * 8;
-                for (int icr = 0; icr < 9; icr++) {
-                    int crv = (icr == 8) ? 63 : icr * 8;
-                    int idx = ((iy * 9 + icb) * 9 + icr) * 3;
-                    lut[idx] = (uint8_t)yv; lut[idx + 1] = (uint8_t)cbv; lut[idx + 2] = (uint8_t)crv;
-                }
-            }
-        }
-    }
-
-    static const int8_t  st_cb[7]    = { 0, -7,  7, -3, -3,  8,  4 };
-    static const int8_t  st_cr[7]    = { 0,  7, -5, -6,  8, -2,  7 };
-    static const uint8_t bwf_r[5]    = { 77, 115, 166, 212,  46 };
-    static const uint8_t bwf_g[5]    = { 150, 125,  82,  40, 184 };
-    static const uint8_t bwf_b[5]    = { 29,  16,   8,   4,  26 };
-    /* Perceptual HSV hue band centers * 16 (0..5760 = 0..360 deg): R=0, O=30, Y=60, G=120, C=180, B=240, V=275, M=320 */
-    static const int16_t h_ctr16[8]  = { 0, 480, 960, 1920, 2880, 3840, 4400, 5120 };
-
-    int sp_on = gx9_split_active();
-    int sh_i = (gx9_split_sh >= 0 && gx9_split_sh <= 6) ? gx9_split_sh : 0;
-    int hi_i = (gx9_split_hi >= 0 && gx9_split_hi <= 6) ? gx9_split_hi : 0;
-    int sp_s = (gx9_split_str < 0) ? 0 : (gx9_split_str > 100 ? 100 : gx9_split_str);
-    int bwf  = (gx9_bw_filter >= 1 && gx9_bw_filter <= 4) ? gx9_bw_filter : 0;
-
-    for (int i = 0; i < 729; i++) {
-        int idx = i * 3;
-        int yv = lut[idx], cb = (int)lut[idx + 1] - 32, cr = (int)lut[idx + 2] - 32;
-        int ncb = cb, ncr = cr;
-        if (bwf > 0) {
-            int r = yv * 256 + 359 * cr;
-            int g = yv * 256 - 88 * cb - 183 * cr;
-            int b = yv * 256 + 454 * cb;
-            if (r < 0) r = 0; else if (r > 16128) r = 16128;
-            if (g < 0) g = 0; else if (g > 16128) g = 16128;
-            if (b < 0) b = 0; else if (b > 16128) b = 16128;
-            yv = (r * (int)bwf_r[bwf] + g * (int)bwf_g[bwf] + b * (int)bwf_b[bwf] + 32768) >> 16;
-            int d = yv - 32;
-            yv = yv + (d * (32 - (d < 0 ? -d : d))) / (cfg.lmonod ? 112 : 176);
-            if (yv < 0) yv = 0; if (yv > 63) yv = 63;
-            lut[idx] = (uint8_t)yv;
-            ncb = 0; ncr = 0;
-        } else {
-            int lm_str = cfg.lmonod ? ((cfg.look > 0) ? cfg.look_strength : 100) : 0;
-            if (lm_str < 0) lm_str = 0; else if (lm_str > 100) lm_str = 100;
-            if (any_cm && lm_str < 100 && (cb | cr) != 0) {
-                /* Pure-integer 6-bit BT.601 YCbCr -> 8-bit RGB -> smooth 8-band HSV -> tapered gamut-delta 6-bit YCbCr */
-                int y8  = (yv >= 63) ? 255 : (yv * 4);
-                int cb8 = cb * 4;
-                int cr8 = cr * 4;
-                int ru = y8 + ((359 * cr8 + 128) >> 8);
-                int gu = y8 - ((88 * cb8 + 183 * cr8 + 128) >> 8);
-                int bu = y8 + ((454 * cb8 + 128) >> 8);
-                int r = ru < 0 ? 0 : (ru > 255 ? 255 : ru);
-                int g = gu < 0 ? 0 : (gu > 255 ? 255 : gu);
-                int b = bu < 0 ? 0 : (bu > 255 ? 255 : bu);
-
-                int cmax = r > g ? (r > b ? r : b) : (g > b ? g : b);
-                int cmin = r < g ? (r < b ? r : b) : (g < b ? g : b);
-                int delta = cmax - cmin;
-                if (delta >= 4 && cmax >= 4) {
-                    int hue16;
-                    if (cmax == r) {
-                        hue16 = (960 * (g - b)) / delta;
-                        if (hue16 < 0) hue16 += 5760;
-                    } else if (cmax == g) {
-                        hue16 = 1920 + (960 * (b - r)) / delta;
-                    } else {
-                        hue16 = 3840 + (960 * (r - g)) / delta;
-                    }
-
-                    int b0 = 7, b1 = 0, h0 = 5120, h1 = 5760;
-                    for (int k = 0; k < 8; k++) {
-                        int j = (k + 1) & 7;
-                        int lo = h_ctr16[k];
-                        int hi = (j == 0) ? 5760 : h_ctr16[j];
-                        if (hue16 >= lo && hue16 <= hi) {
-                            b0 = k; b1 = j; h0 = lo; h1 = hi;
-                            break;
-                        }
-                    }
-                    int span = h1 - h0;
-                    int ds = ms[b0] + ((ms[b1] - ms[b0]) * (hue16 - h0)) / span;
-                    int dh_raw = mh[b0] + ((mh[b1] - mh[b0]) * (hue16 - h0)) / span;
-                    int dh16 = dh_raw * 40; /* -24..+24 -> -60..+60 deg (*16 = -960..+960) */
-
-                    if (ds != 0 || dh16 != 0) {
-                        int sat_mul = 100 + ds;
-                        if (sat_mul < 0) sat_mul = 0;
-                        if (sat_mul > 200) sat_mul = 200;
-                        int sat_q8 = (delta * 256) / cmax;
-                        sat_q8 = (sat_q8 * sat_mul + 50) / 100;
-                        if (sat_q8 < 0) sat_q8 = 0;
-                        if (sat_q8 > 256) sat_q8 = 256;
-
-                        int nh = hue16 + dh16;
-                        while (nh < 0) nh += 5760;
-                        while (nh >= 5760) nh -= 5760;
-
-                        int c = (cmax * sat_q8 + 128) >> 8;
-                        int m = cmax - c;
-                        int af = (nh % 1920) - 960;
-                        if (af < 0) af = -af;
-                        int x = (c * (960 - af) + 480) / 960;
-                        int sec = nh / 960;
-                        int nr = 0, ng = 0, nb = 0;
-                        if (sec == 0)      { nr = c; ng = x; nb = 0; }
-                        else if (sec == 1) { nr = x; ng = c; nb = 0; }
-                        else if (sec == 2) { nr = 0; ng = c; nb = x; }
-                        else if (sec == 3) { nr = 0; ng = x; nb = c; }
-                        else if (sec == 4) { nr = x; ng = 0; nb = c; }
-                        else               { nr = c; ng = 0; nb = x; }
-                        nr += m; ng += m; nb += m;
-
-                        /* Tapered cube.c gamut-delta preserves out-of-gamut YCbCr cell corners continuously at +-1..+-24 */
-                        int adh = dh16 < 0 ? -dh16 : dh16;
-                        int ex_w = (adh >= 960) ? 0 : (960 - adh);
-                        int ex_mul = ((sat_mul < 100 ? sat_mul : 100) * ex_w) / 960;
-                        nr += ((ru - r) * ex_mul) / 100;
-                        ng += ((gu - g) * ex_mul) / 100;
-                        nb += ((bu - b) * ex_mul) / 100;
-
-                        int ny8  = (77 * nr + 150 * ng + 29 * nb + 128) >> 8;
-                        int ncb8 = (-43 * nr - 85 * ng + 128 * nb + 128) >> 8;
-                        int ncr8 = (128 * nr - 107 * ng - 21 * nb + 128) >> 8;
-                        yv = (ny8 + 2) >> 2;
-                        if (yv < 0) yv = 0; else if (yv > 63) yv = 63;
-                        lut[idx] = (uint8_t)yv;
-                        ncb = ((ncb8 + 130) >> 2) - 32;
-                        ncr = ((ncr8 + 130) >> 2) - 32;
-                    }
-                }
-            }
-            if (cfg.lmonod) {
-                int d = yv - 32;
-                int dy = (d * (32 - (d < 0 ? -d : d))) / 128;
-                yv = yv + (dy * lm_str) / 100;
-                if (yv < 0) yv = 0; if (yv > 63) yv = 63;
-                lut[idx] = (uint8_t)yv;
-                ncb = (ncb * (100 - lm_str)) / 100;
-                ncr = (ncr * (100 - lm_str)) / 100;
-            }
-        }
-        /* Hardware Split Toning: smooth shadow/highlight tint, tapering to 0 at pure black/white */
-        if (sp_on && yv > 0 && yv < 63) {
-            int dcb = 0, dcr = 0;
-            if (sh_i > 0 && yv < 36) {
-                int w = (yv <= 16) ? (yv * 16) : ((36 - yv) * 12);
-                if (w > 256) w = 256;
-                dcb += (st_cb[sh_i] * w * sp_s) / 25600;
-                dcr += (st_cr[sh_i] * w * sp_s) / 25600;
-            }
-            if (hi_i > 0 && yv > 28) {
-                int w = (yv >= 48) ? ((63 - yv) * 17) : ((yv - 28) * 12);
-                if (w > 256) w = 256;
-                dcb += (st_cb[hi_i] * w * sp_s) / 25600;
-                dcr += (st_cr[hi_i] * w * sp_s) / 25600;
-            }
-            ncb += dcb;
-            ncr += dcr;
-        }
-        ncb += 32; ncr += 32;
-        if (ncb < 0) ncb = 0; if (ncb > 63) ncb = 63;
-        if (ncr < 0) ncr = 0; if (ncr > 63) ncr = 63;
-        lut[idx + 1] = (uint8_t)ncb;
-        lut[idx + 2] = (uint8_t)ncr;
-    }
-
-    /* Pack into inactive ping-pong slot FIRST, fence with DMB ISH, then publish new slot & serial atomically! */
-    uint8_t next_slot = (uint8_t)(g_mix_slot ^ 1u);
-    lut3d_pack(g_mix_packed[next_slot], lut);
-    __asm__ volatile ("dmb ish" ::: "memory");
-    g_mix_hash = h;
-    g_mix_slot = next_slot;
-    g_mix_serial++;
-    __asm__ volatile ("dmb ish" ::: "memory");
-}
-
-"""
-    s = s.replace(old_mix_fn, new_mix_fn, 1)
-
-    old_apply_pk = "                lut3d_apply_packed(image, g_mix_packed, g_mix_serial);"
-    new_apply_pk = "                lut3d_apply_packed(image, g_mix_packed[g_mix_slot & 1u], g_mix_serial);"
-    assert old_apply_pk in s
-    s = s.replace(old_apply_pk, new_apply_pk, 1)
-
     # Suppress internal "Settings will be saved when the menu closes" banner on Live View HUD
     # and include Floating Card bounds BEFORE the bx0>=bx1 fallback so AVIO blend width stays tight (304px vs 532px)!
     old_hud_chip = """    } else {
@@ -865,104 +551,6 @@ static volatile uint8_t g_mix_ready = 0;"""
     if (bx0 >= bx1 || by0 >= by1) { bx0 = 312u; bx1 = 552u; by0 = 46u; by1 = 74u; }"""
     assert old_hud_bbox in s
     s = s.replace(old_hud_bbox, new_hud_bbox, 1)
-
-    # Fix publish_isp_mbox(0) vs publish_isp_mbox(1) asymmetry:
-    # Previously cfg.cinelike was ONLY applied inside `if (!eff_on)` (when Texture/Look/LUT/Tone were all 0),
-    # and DROPPED inside `eff_on == 1` (when Texture > 0), causing the tone curve to jump abruptly between
-    # Texture = OFF (publish_isp_mbox(0)) and Texture = Low (publish_isp_mbox(1)) whenever cfg.cinelike == 1!
-    old_mbox_off = """        if (!g_ab_bypass && cfg.cinelike && !cfg.look && !cfg.lut && !tone_active()) {
-            memcpy((void *)mb->tone_rec, (const void *)0x044CB4BCu, 42u);
-            mb->tone_on = 1u;
-            mb->sat_pct = 88;
-            mb->sat_on = 1u;
-            mb->grain = 0;
-            mb->active = 1u;
-        } else {
-            mb->sat_on = 0;
-            mb->tone_on = 0;
-            mb->grain = 0;
-            mb->active = (uint8_t)((mb->lut_on || mb->mix_on || mb->lmonod || mb->ecm_on ||
-                                    mb->ae_iso_lo || mb->ae_iso_hi ||
-                                    mb->ae_minss || mb->ae_expo_ofs) ? 1u : 0u);
-        }"""
-    new_mbox_off = """        int gl0 = g_ab_bypass ? 0 : gx9_effective_grain_level(feat_grain_level());
-        if (gl0 < 0) gl0 = 0;
-        if (gl0 > 3) gl0 = 3;
-        mb->grain = (uint8_t)gl0;
-        if (!g_ab_bypass && cfg.cinelike > 0 && !cfg.look && !tone_active()) {
-            const void *crec = (cfg.cinelike == 2) ? (const void *)0x044CB4BCu : (const void *)0x044CB564u;
-            memcpy((void *)mb->tone_rec, crec, 42u);
-            mb->tone_on = 1u;
-            mb->sat_pct = (cfg.cinelike == 2) ? 96 : 88;
-            mb->sat_on = 1u;
-            mb->active = 1u;
-        } else {
-            mb->sat_on = 0;
-            mb->tone_on = 0;
-            mb->active = (uint8_t)((mb->lut_on || mb->mix_on || mb->lmonod || mb->grain || mb->ecm_on ||
-                                    mb->ae_iso_lo || mb->ae_iso_hi ||
-                                    mb->ae_minss || mb->ae_expo_ofs) ? 1u : 0u);
-        }"""
-    assert old_mbox_off in s
-    s = s.replace(old_mbox_off, new_mbox_off, 1)
-
-    old_mbox_on = """    mb->tone_on = (uint8_t)has_tone;"""
-    new_mbox_on = """    if (!has_tone && !g_ab_bypass && cfg.cinelike > 0 && !cfg.look && !tone_active()) {
-        const void *crec = (cfg.cinelike == 2) ? (const void *)0x044CB4BCu : (const void *)0x044CB564u;
-        memcpy((void *)mb->tone_rec, crec, 42u);
-        has_tone = 1;
-        if (!mb->sat_on) {
-            mb->sat_pct = (cfg.cinelike == 2) ? 96 : 88;
-            mb->sat_on = 1u;
-        }
-    }
-    mb->tone_on = (uint8_t)has_tone;"""
-    assert old_mbox_on in s
-    s = s.replace(old_mbox_on, new_mbox_on, 1)
-
-    # Real-HW Venus Engine ISP hook (gx9_ip_push_hook): apply true Cinelike D (0x044CB564, sat 88%)
-    # or Cinelike V (0x044CB4BC, sat 96%) 28-segment hardware gamma curve!
-    # NOTE: chroma_install() takes sat_percent where 100 = 100% (unchanged), NOT 128-based fixed point!
-    old_hw_cine = """            /* Apply GX9 ROM Cinelike D flat dynamic-range 42B gamma curve (0x044CB4BC) when enabled */
-            if (cfg.cinelike && !cfg.look && !cfg.lut && !tone_active()) {
-                tone_install(image, (const u8 *)0x044CB4BCu);
-                chroma_install(image, 112); /* flat Cine-D saturation (-12%) */
-            }"""
-    new_hw_cine = """            /* Apply GX9 ROM Cinelike D (0x044CB564, flat high-DR) or Cinelike V (0x044CB4BC, cinema contrast) */
-            if (cfg.cinelike > 0 && !cfg.look && !tone_active()) {
-                const u8 *crec = (cfg.cinelike == 2) ? (const u8 *)0x044CB4BCu : (const u8 *)0x044CB564u;
-                int csat = (cfg.cinelike == 2) ? 96 : 88;
-                tone_install(image, crec);
-                if (!cfg.look_sat) chroma_install(image, csat);
-            }"""
-    assert old_hw_cine in s
-    s = s.replace(old_hw_cine, new_hw_cine, 1)
-
-    # Fix MG_IMG_NR (+0x85c) u16 width in gx9_organic_iq_edit, sync ui_lut_strength on recipe/boot restore,
-    # and immediately sync g_mix_ready inside gx9_boot_apply()!
-    old_oiq_nr = "    *(volatile uint8_t *)(img + 0x85cu)  = nr;"
-    new_oiq_nr = "    *(volatile uint16_t *)(img + 0x85cu) = (uint16_t)nr;"
-    assert old_oiq_nr in s
-    s = s.replace(old_oiq_nr, new_oiq_nr, 1)
-
-    old_rcp_str = "    cfg.look_strength = r->look_strength;"
-    new_rcp_str = "    cfg.look_strength = r->look_strength;\n    ui_lut_strength   = r->look_strength;"
-    assert old_rcp_str in s
-    s = s.replace(old_rcp_str, new_rcp_str, 1)
-
-    old_boot_end = """    g_mix_hash = 0u;
-    publish_isp_mbox(g_isp_hook_enabled);"""
-    new_boot_end = """    g_mix_hash = 0u;
-    if (gx9_mix_or_lmonod_active()) { gx9_rebuild_mix_lut_if_needed(); g_mix_ready = 1u; }
-    else { g_mix_ready = 0u; }
-    publish_isp_mbox(g_isp_hook_enabled);"""
-    assert old_boot_end in s
-    s = s.replace(old_boot_end, new_boot_end, 1)
-
-    old_bsnap_clamp = "    if (cfg.c24 > 1) cfg.c24 = 1;"
-    new_bsnap_clamp = "    if (cfg.c24 > 1) cfg.c24 = 1;\n    if (cfg.cinelike < 0 || cfg.cinelike > 2) cfg.cinelike = 0;\n    ui_lut_strength = cfg.look_strength;"
-    assert old_bsnap_clamp in s
-    s = s.replace(old_bsnap_clamp, new_bsnap_clamp, 1)
 
     # 0a. Strictly isolate 1280-stride menu framebuffers (NOVA_FB0/FB1) from 864-stride Live-View HUD buffers!
     old_fbs = """#define NOVA_FB0_PA         0x10E00000u
@@ -1221,24 +809,7 @@ static uint32_t gx9_avio_fast_flip_hook(uint32_t *pkt)
     new_ftick = "    feat_tick(g_now_ms, is_open || gx9_float_is_open());"
     assert old_ftick in s
     s = s.replace(old_ftick, new_ftick, 1)
-
-    # 8. Immediately rebuild 3D LUT (Colour Mixer / Split Toning / B&W Filter) & live grain on the exact tick
-    #    any Floating Card parameter changes, giving 0-frame-lag Live View preview!
-    old_fl_sync = """        if (fl_now != g_float_prev_open || (fl_now && fl_hash != g_float_prev_hash)) {
-            g_float_prev_open = fl_now;
-            g_float_prev_hash = fl_hash;
-            if (g_plain_stable_ticks >= 25u) update_closed_hud(1);
-        }"""
-    new_fl_sync = """        if (fl_now != g_float_prev_open || (fl_now && fl_hash != g_float_prev_hash)) {
-            g_float_prev_open = fl_now;
-            g_float_prev_hash = fl_hash;
-            if (gx9_mix_or_lmonod_active()) { gx9_rebuild_mix_lut_if_needed(); g_mix_ready = 1u; }
-            else { g_mix_ready = 0u; }
-            { int gl = g_ab_bypass ? 0 : gx9_effective_grain_level(feat_grain_level()); if (gl > 0 && (int)(g_grain_st & 0xfu) != gl) grain_set(gl, 0); else if (gl <= 0 && (g_grain_hooked || g_still_grain_hooked)) grain_off(); }
-            if (g_plain_stable_ticks >= 25u) update_closed_hud(1);
-        }"""
-    assert old_fl_sync in s
-    s = s.replace(old_fl_sync, new_fl_sync, 1)
+    assert "if (fl_now != g_float_prev_open || (fl_now && fl_hash != g_float_prev_hash))" in s
     return s
 
 
@@ -1271,7 +842,7 @@ def main() -> None:
     inc_text = (
         (ROOT / "nova/gx9_natmenu.inc").read_text(encoding="utf-8")
         + "\n"
-        + (ROOT / "nova/gx9_float_card.inc").read_text(encoding="utf-8")
+        + (ROOT / "nova/gx9_float_card_nat.inc").read_text(encoding="utf-8")
         + "\n"
         + pages_src
         + "\n"

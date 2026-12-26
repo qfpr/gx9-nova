@@ -22,6 +22,8 @@ CFLAGS=(
   -mcpu=cortex-a7
   -mthumb
   -O2
+  -mfloat-abi=soft
+  -save-temps=obj
   -ffreestanding
   -nostdlib
   -fno-builtin
@@ -102,13 +104,19 @@ s = s.replace("cfg.guides > 8", "cfg.guides > 9", 1)
 s = s.replace("X(guides,0,8)", "X(guides,0,9)", 1)
 assert "X(c24,0,3)" in s and "X(lang,0,NOVA_LANG_MAX)" in s
 s = s.replace("X(c24,0,3)", "X(c24,0,1)", 1)
+s = s.replace("X(cinelike,0,1)", "X(cinelike,0,2)", 1)
 s = s.replace("X(lang,0,NOVA_LANG_MAX)", "X(lang,0,1)", 1)
+s = s.replace("extern int og_uv; void og_uv_changed(void);", "extern int og_uv, ui_lut_strength; void og_uv_changed(void);", 1)
+s = s.replace("    X(film_wb, film_wb_on, 0, 1, 1) X(wb_ab, wb_shift_ab, -12, 12, 0) X(wb_gm, wb_shift_gm, -12, 12, 0)",
+              "    X(film_wb, film_wb_on, 0, 1, 1) X(wb_ab, wb_shift_ab, -12, 12, 0) X(wb_gm, wb_shift_gm, -12, 12, 0) X(lut_str, ui_lut_strength, 0, 100, 100)", 1)
+s = s.replace("if (nova_raw_keys() & 0x03) as_key_t = now ? now : 1;", "if (nova_raw_keys() & 0x02) as_key_t = now ? now : 1;", 1)
+s = s.replace("    if (p->texture) mg_grain_edit(image, type, p->texture);", "    /* p->texture handled by gx9_ip_push_hook with ISO attenuation & Organic IQ guard */", 1)
 assert "cfg.touch = 1;" in s
 s = s.replace("cfg.touch = 1;", "cfg.touch = 1; cfg.live = 1;", 1)
 assert "void feat_apply_engine(void)\n{\n" in s
 s = s.replace("void feat_apply_engine(void)\n{\n", "void feat_apply_engine(void)\n{\n    cfg.live = 1;\n", 1)
 assert "    if (cfg.look > look_count()) cfg.look = 0;\n" in s
-s = s.replace("    if (cfg.look > look_count()) cfg.look = 0;\n", "    cfg.live = 1; if (cfg.c24 > 1) cfg.c24 = 1; if (cfg.lang != 1) cfg.lang = 0;\n    if (cfg.look > look_count()) cfg.look = 0;\n", 1)
+s = s.replace("    if (cfg.look > look_count()) cfg.look = 0;\n", "    cfg.live = 1; if (cfg.c24 > 1) cfg.c24 = 1; if (cfg.cinelike < 0 || cfg.cinelike > 2) cfg.cinelike = 0; if (cfg.lang != 1) cfg.lang = 0;\n    if (cfg.look > look_count()) cfg.look = 0;\n", 1)
 s = s.replace("    if (cfg.cinelike) feat_apply_native();\n", "", 1)
 assert "static int auto_look, auto_lut, lut_before;\n" in s
 s = s.replace("static int auto_look, auto_lut, lut_before;\n", "", 1)
@@ -155,6 +163,13 @@ new_eng_sat = """    int mono_curve = (have_look && !cfg.lmonod && look_get(cfg.
 s = s.replace(old_eng_sat, new_eng_sat, 1)
 assert "    p->sat = 100 + cfg.look_sat;" in s
 s = s.replace("    p->sat = 100 + cfg.look_sat;", "    p->sat = eff_sat;", 1)
+old_lcy = "    if (look == 0) rec_blend(rec_standard, rec_standard, 0, tmp); else rec_blend(rec_standard, look_get(look)->rec, cfg.look_strength, tmp);"
+assert old_lcy in s
+s = s.replace(
+    old_lcy,
+    "    if (look == 0 && !g_tune && cfg.cinelike > 0) { rec_decode((const u8 *)(cfg.cinelike == 2 ? 0x044CB4BCu : 0x044CB564u), &k); return knots_at(&k, x); }\n" + old_lcy,
+    1,
+)
 s += "\nvoid gx9_set_status(const char *m) { set_status(m); }\nint feat_lut_active_now(void) { const plan *p = cur_plan; return (p && p->lut_on) ? 1 : 0; }\n"
 s = s.replace("feat_reset_all(); theme_changed(0);", "{ extern void gx9_ext_reset_all(void); feat_reset_all(); gx9_ext_reset_all(); } theme_changed(0);", 1)
 open(sys.argv[2], "w").write(s)
@@ -185,18 +200,51 @@ drop = (
     '{"L.Monochrome D in Photo Style",',
 )
 s = "".join(l for l in s.splitlines(True) if not any(k in l for k in drop))
-old_pick_look = 'static void pick_look(item *it) { cfg.look = cfg.look == it->min ? 0 : it->min; feat_apply_look(); menu_toast(cfg.look ? look_get(cfg.look)->name : "Look off", 1200); }'
-assert old_pick_look in s
+old_cp_nm = '    const char *nm = lk ? look_get(lk)->name : (tone_active() ? "Custom tone" : "Camera default");'
+assert old_cp_nm in s
 s = s.replace(
-    old_pick_look,
-    'static void pick_look(item *it) { int next = (cfg.look == it->min) ? 0 : it->min; feat_film_loading(); cfg.look = next; feat_apply_look(); menu_toast(cfg.look ? look_get(cfg.look)->name : "Look off", 1200); }',
+    old_cp_nm,
+    '    const char *nm = lk ? look_get(lk)->name : (tone_active() ? "Custom tone" : (cfg.cinelike == 1 ? "Cinelike D" : (cfg.cinelike == 2 ? "Cinelike V" : "Camera default")));',
     1,
 )
-old_look_off = 'static void look_off(item *it) { (void)it; cfg.look = 0; feat_apply_look(); menu_toast("Look off", 1000); }'
-assert old_look_off in s
+old_cp_wrap = '    } else wrap("The camera\'s own curve for the selected Photo Style.", x + 16, yy, w - 32, T.dim);'
+assert old_cp_wrap in s
 s = s.replace(
-    old_look_off,
-    'static void look_off(item *it) { (void)it; feat_film_loading(); cfg.look = 0; feat_apply_look(); menu_toast("Look off", 1000); }',
+    old_cp_wrap,
+    '    } else if (!tone_active() && cfg.cinelike == 1) wrap("原厂隐藏平坦高宽容曲线", x + 16, yy, w - 32, T.dim);\n'
+    '    else if (!tone_active() && cfg.cinelike == 2) wrap("原厂隐藏电影高反差曲线", x + 16, yy, w - 32, T.dim);\n'
+    '    else wrap("The camera\'s own curve for the selected Photo Style.", x + 16, yy, w - 32, T.dim);',
+    1,
+)
+old_lchg = "static void look_changed(item *it) { (void)it; feat_apply_look(); }"
+assert old_lchg in s
+s = s.replace(
+    old_lchg,
+    "static void look_changed(item *it) { extern int ui_lut_strength; (void)it; ui_lut_strength = cfg.look_strength; feat_apply_look(); }",
+    1,
+)
+old_picks = """static const char *inf_look_on(item *it) { return cfg.look == it->min ? "Active" : ""; }
+static const char *inf_lut_on(item *it) { return cfg.lut == it->min ? "Active" : ""; }
+static void pick_look(item *it) { cfg.look = cfg.look == it->min ? 0 : it->min; feat_apply_look(); menu_toast(cfg.look ? look_get(cfg.look)->name : "Look off", 1200); }
+static void pick_lut(item *it) { feat_lut_select(cfg.lut == it->min ? 0 : it->min); menu_toast(cfg.lut ? lut_name[cfg.lut - 1] : (it->min ? "Could not load LUT" : "LUT off"), 1200); }"""
+assert old_picks in s
+s = s.replace(
+    old_picks,
+    """extern int gx9_recipe_idx;
+extern void gx9_on_lut_selected(void);
+static const char *inf_look_on(item *it) { return (!gx9_recipe_idx && cfg.look == it->min) ? "Active" : ""; }
+static const char *inf_lut_on(item *it) { return (!gx9_recipe_idx && cfg.lut == it->min) ? "Active" : ""; }
+static void pick_look(item *it) { int next = (!gx9_recipe_idx && cfg.look == it->min) ? 0 : it->min; if (next > 0 && cfg.lut > 0) feat_lut_select(0); feat_film_loading(); cfg.look = next; feat_apply_look(); menu_toast(cfg.look ? look_get(cfg.look)->name : "Look off", 1200); }
+static void pick_lut(item *it) { int next = (!gx9_recipe_idx && cfg.lut == it->min) ? 0 : it->min; if (gx9_recipe_idx != 0) gx9_on_lut_selected(); if (next > 0 && cfg.look > 0) { cfg.look = 0; feat_apply_look(); } feat_lut_select(next); menu_toast(cfg.lut ? lut_name[cfg.lut - 1] : (it->min ? "Could not load LUT" : "LUT off"), 1200); }""",
+    1,
+)
+old_offs = """static void look_off(item *it) { (void)it; cfg.look = 0; feat_apply_look(); menu_toast("Look off", 1000); }
+static void lut_off(item *it) { (void)it; feat_lut_select(0); menu_toast("LUT off", 1000); }"""
+assert old_offs in s
+s = s.replace(
+    old_offs,
+    """static void look_off(item *it) { (void)it; feat_film_loading(); cfg.look = 0; feat_apply_look(); menu_toast("Look off", 1000); }
+static void lut_off(item *it) { (void)it; if (gx9_recipe_idx != 0 && cfg.lut != 0) gx9_on_lut_selected(); feat_lut_select(0); menu_toast("LUT off", 1000); }""",
     1,
 )
 old_inf_look = 'static const char *inf_cur_look(item *it) { (void)it; return cfg.look ? look_get(cfg.look)->name : "Off"; }'
@@ -263,6 +311,25 @@ static item it_gx9_recipe[] = {
  {"保存至自定义 2", IT_ACTION, FL_NEW, IC_SAVE, 0, 0,0, 0,0,0,0, gx9_recipe_save2, 0, "将当前色彩、颗粒、色调与白平衡保存为自定义配方", 0},
 };
 static const page pg_gx9_recipe = {"胶片配方", IC_FILTER_VINTAGE, it_gx9_recipe, N(it_gx9_recipe), 0};
+static const char *const GX9_CINELIKE_MODES[] = {
+    "关",
+    "Cinelike D (平坦高宽容)",
+    "Cinelike V (电影高反差)"
+};
+static const char *inf_gx9_cinelike(item *it)
+{
+    (void)it;
+    if (cfg.cinelike == 1) return "Cinelike D";
+    if (cfg.cinelike == 2) return "Cinelike V";
+    return "Off";
+}
+static void gx9_cinelike_changed(item *it)
+{
+    look_changed(it);
+    if (cfg.cinelike > 0 && (cfg.look > 0 || tone_active())) {
+        menu_toast(tr("关闭胶片模拟与色调调节后生效"), 1800);
+    }
+}
 """
 
 anchor_looks = "static item it_looks[] = {"
@@ -272,7 +339,7 @@ s = s.replace(anchor_looks, gx9_defs + "\n" + anchor_looks, 1)
 anchor_looks_hdr = '{"Looks", IT_HEADER,'
 assert anchor_looks_hdr in s
 idx = s.index("\n", s.index(anchor_looks_hdr)) + 1
-cine_row = ' {"Cinelike D 平坦曲线", IT_TOGGLE, FL_EXP, IC_SHOW_CHART, &cfg.cinelike, 0,0, 0,0,0,0, look_changed, 0, "未选胶片、LUT 与色调调节时，应用高动态范围平坦曲线", 0},\n'
+cine_row = ' {"Cinelike 电影曲线", IT_CHOICE, FL_EXP, IC_SHOW_CHART, &cfg.cinelike, GX9_CINELIKE_MODES, 3, 0,0,0,0, gx9_cinelike_changed, 0, "解锁松下原厂隐藏 Cinelike D (平坦高宽容) 与 Cinelike V (电影高反差) 曲线", inf_gx9_cinelike},\n'
 s = s[:idx] + cine_row + s[idx:]
 
 anchor_lut = '{"Live LUT", IT_SUB'
@@ -623,6 +690,12 @@ zh2en = {
     "胶片配方": "Film recipes",
     "Cinelike D 平坦曲线": "Cinelike D flat curve",
     "未选胶片、LUT 与色调调节时，应用高动态范围平坦曲线": "Apply flat wide dynamic-range curve when no look, LUT or tone curve is active",
+    "关": "Off",
+    "Cinelike 电影曲线": "Cinelike curve",
+    "Cinelike D (平坦高宽容)": "Cinelike D (Flat DR)",
+    "Cinelike V (电影高反差)": "Cinelike V (Contrast)",
+    "关闭胶片模拟与色调调节后生效": "Active when Film & Tone Tuner are Off",
+    "解锁松下原厂隐藏 Cinelike D (平坦高宽容) 与 Cinelike V (电影高反差) 曲线": "Unlock factory hidden Cinelike D (flat high-DR) and Cinelike V (cinema contrast) curves",
     "高感颗粒减弱": "ISO grain atten.",
     "高 ISO 时自动降低颗粒强度，防止暗部噪点叠加": "Automatically reduce grain at high ISO to prevent muddy shadows",
     "有机画质": "Organic IQ",
@@ -683,6 +756,8 @@ zh2en = {
     "已锁定当前白平衡色温": "AWB colour temp locked",
     "已解除白平衡色温锁定": "AWB colour temp unlocked",
     "快捷浮窗": "Quick LUT card",
+    "原厂隐藏平坦高宽容曲线": "Factory hidden flat high-DR cinema curve.",
+    "原厂隐藏电影高反差曲线": "Factory hidden contrasty cinema curve.",
     "取景时长按 AF/AE LOCK 键打开半透明胶片与 LUT 快捷切换窗": "Hold AF/AE LOCK in Live View to open the smoked-glass quick Film/LUT switcher",
     "极简水平仪": "Clean level gauge",
     "去除原厂电子水平仪黑色背景框，仅保留水平线": "Remove black background boxes behind native level gauge, keeping clean lines",
@@ -854,6 +929,22 @@ wait
 
 python3 "$HERE/nova/link_flat.py" 0x00800000 "$OUT/GX9LDR.BIN" "${OBJS[@]}" > "$OBJ/nova.map"
 cat "$OBJ/nova.map"
+
+# Soft-float Safety Gate: verify 0 VFP/NEON instructions across all compiled ARMv7 modules
+python3 - <<'PYEOF' "$OBJ"
+from pathlib import Path
+import re, sys
+obj_dir = Path(sys.argv[1])
+s_files = sorted(obj_dir.glob("*.s"))
+if len(s_files) < 21:
+    sys.exit(f"FATAL: Expected >=21 assembly files in {obj_dir}, found {len(s_files)}")
+for s_path in s_files:
+    asm = s_path.read_text(encoding="utf-8", errors="ignore")
+    hits = [ln.strip() for ln in asm.splitlines() if re.match(r"^\s+v[a-z0-9.]+\s", ln)]
+    if hits:
+        sys.exit(f"FATAL: VFP/NEON instruction leaked into {s_path.name}: {hits[:5]}")
+print(f"  [Safety Gate] Verified 0 VFP/NEON instructions across all {len(s_files)} compiled modules")
+PYEOF
 
 # Safety gate: fail build if any GX80 V1.2 hardcoded function pointer leaks into GX9LDR.BIN
 python3 -c '

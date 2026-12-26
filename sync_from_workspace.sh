@@ -11,6 +11,7 @@ cp "$WS/nova/gx9_plat.c" \
    "$WS/nova/gx9_usb_route_r3.c" \
    "$WS/nova/gx9_steady_1a.inc" \
    "$WS/nova/gx9_float_card.inc" \
+   "$WS/nova/gx9_float_card_nat.inc" \
    "$WS/nova/gx9_osd_clean.inc" \
    "$WS/nova/gx9_is_trace.inc" \
    "$WS/nova/gx9_nd.inc" \

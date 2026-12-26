@@ -334,7 +334,10 @@ int p_file_read(const char *path, void *dst, u32 max)
     if (FS_STAT(fd, st) != 0) { FS_CLOSE(fd, 0u); return -1; }
     uint32_t sz = st[0];
     if (sz > max) sz = max;
+    extern void dcache_clean_inval_range_pub(uint32_t start, uint32_t size);
+    dcache_clean_inval_range_pub((uint32_t)(uintptr_t)dst, sz);
     int rc = FS_READ(fd, dst, sz, &nread, 0u, 0u);
+    dcache_clean_inval_range_pub((uint32_t)(uintptr_t)dst, sz);
     FS_CLOSE(fd, 0u);
     if (rc != 0 && rc != 0xA006 && rc != 0xA407) return -1;
     return (int)nread;
@@ -349,6 +352,8 @@ int p_file_write(const char *path, const void *src, u32 len)
     if (FS_PARSE_PATH(npath, &drive_id, &rel, &flags) != 0) return -1;
     /* mode=1, flags=1 matches 0x04c6939a (O_WRONLY | O_CREAT | O_TRUNC) */
     if (FS_OPEN(drive_id, &fd, rel, 1u, 1u, 0u) != 0) return -1;
+    extern void dcache_clean_inval_range_pub(uint32_t start, uint32_t size);
+    dcache_clean_inval_range_pub((uint32_t)(uintptr_t)src, len);
     int rc = FS_WRITE(fd, src, len, &nw, 0u, 0u);
     FS_CLOSE(fd, 0u);
     if (rc != 0 || nw != len) return -1;
@@ -381,6 +386,8 @@ static uint32_t g_luts_size = 0;
 static const uint8_t *g_strm_base = 0;
 static uint32_t g_strm_size = 0, g_strm_pos = 0;
 
+static void dcache_clean_inval_range(uint32_t start, uint32_t size);
+void dcache_clean_inval_range_pub(uint32_t start, uint32_t size) { dcache_clean_inval_range(start, size); }
 static void dcache_clean_inval_range(uint32_t start, uint32_t size)
 {
     uint32_t addr = start & ~31u;
@@ -581,9 +588,9 @@ static void publish_ae_and_extras(volatile nova_isp_mbox_t *mb)
     uint8_t mix_on = 0;
     for (int i = 0; i < 8; i++) {
         int s = cs[i]; if (s < -100) s = -100; if (s > 100) s = 100;
-        int h = ch[i]; if (h < -30) h = -30; if (h > 30) h = 30;
+        int h = ch[i]; if (h < -24) h = -24; if (h > 24) h = 24;
         mb->mix_sat[i] = (int8_t)s;
-        mb->mix_hue[i] = (int8_t)h;
+        mb->mix_hue[i] = (int8_t)((h * 5) / 2); /* -24..+24 -> -60..+60 deg full neighbor-band shift */
         if (s != 0 || h != 0) mix_on = 1u;
     }
     mb->mix_on = mix_on;
@@ -633,18 +640,21 @@ static void publish_isp_mbox(int on)
             mb->lut_on = 0;
         }
         mb->wb_on = 0;
-        if (!g_ab_bypass && cfg.cinelike && !cfg.look && !cfg.lut && !tone_active()) {
-            memcpy((void *)mb->tone_rec, (const void *)0x044CB4BCu, 42u);
+        int gl0 = g_ab_bypass ? 0 : gx9_effective_grain_level(feat_grain_level());
+        if (gl0 < 0) gl0 = 0;
+        if (gl0 > 3) gl0 = 3;
+        mb->grain = (uint8_t)gl0;
+        if (!g_ab_bypass && cfg.cinelike > 0 && !cfg.look && !tone_active()) {
+            const void *crec = (cfg.cinelike == 2) ? (const void *)0x044CB4BCu : (const void *)0x044CB564u;
+            memcpy((void *)mb->tone_rec, crec, 42u);
             mb->tone_on = 1u;
-            mb->sat_pct = 88;
+            mb->sat_pct = (cfg.cinelike == 2) ? 96 : 88;
             mb->sat_on = 1u;
-            mb->grain = 0;
             mb->active = 1u;
         } else {
             mb->sat_on = 0;
             mb->tone_on = 0;
-            mb->grain = 0;
-            mb->active = (uint8_t)((mb->lut_on || mb->mix_on || mb->lmonod || mb->ecm_on ||
+            mb->active = (uint8_t)((mb->lut_on || mb->mix_on || mb->lmonod || mb->grain || mb->ecm_on ||
                                     mb->ae_iso_lo || mb->ae_iso_hi ||
                                     mb->ae_minss || mb->ae_expo_ofs) ? 1u : 0u);
         }
@@ -706,6 +716,15 @@ static void publish_isp_mbox(int on)
             rec[14 + i] = (uint8_t)(*(uint16_t *)(g_dummy_ip_img + 0xa4u + 2u * (uint32_t)i) & 0xffu);
         }
         memcpy((void *)mb->tone_rec, rec, 42u);
+    }
+    if (!has_tone && !g_ab_bypass && cfg.cinelike > 0 && !cfg.look && !tone_active()) {
+        const void *crec = (cfg.cinelike == 2) ? (const void *)0x044CB4BCu : (const void *)0x044CB564u;
+        memcpy((void *)mb->tone_rec, crec, 42u);
+        has_tone = 1;
+        if (!mb->sat_on) {
+            mb->sat_pct = (cfg.cinelike == 2) ? 96 : 88;
+            mb->sat_on = 1u;
+        }
     }
     mb->tone_on = (uint8_t)has_tone;
     int glv = gx9_effective_grain_level(feat_grain_level());
@@ -2712,9 +2731,10 @@ typedef uint8_t *(*gx9_ip_get_fn)(uint32_t type, uint32_t idx);
 #define GX9_IP_GET ((gx9_ip_get_fn)0x0405056Du)
 
 /* Real-HW 8-Band Colour Mixer + L.Monochrome D + GX9 Split Toning composed into Venus Engine 9x9x9 3D LUT */
-static u16      g_mix_packed[LUT3D_PACKED_U16];
+static u16      g_mix_packed[2][LUT3D_PACKED_U16] __attribute__((aligned(4)));
+static volatile uint8_t g_mix_slot = 0;
 static uint32_t g_mix_hash = 0;
-static uint32_t g_mix_serial = 0x584D0001u;
+static volatile uint32_t g_mix_serial = 0x584D0001u;
 static volatile uint8_t g_mix_ready = 0;
 
 /* ---- GX9 Exclusive Imaging Extensions (persisted in A:\GX9EXT.CFG) ---- */
@@ -3009,9 +3029,10 @@ void feat_lut_select(int lut1);
 
 uint8_t g_gx9_live_switch = 0u;
 
+extern int ui_lut_strength;
 static void gx9_reset_recipe_overrides(int do_save)
 {
-    if (gx9_recipe_idx != 0 || gx9_bw_filter != 0 || gx9_split_hi != 0 || gx9_split_sh != 0) {
+    if (gx9_recipe_idx != 0) {
         gx9_recipe_idx = 0;
         gx9_bw_filter  = 0;
         gx9_organic_iq = 0;
@@ -3066,6 +3087,7 @@ static void gx9_apply_recipe_struct_ex(const gx9_recipe_data_t *r, int bw_flt, i
     cfg.lut           = (cfg.look == 0 && r->lut > 0 && r->lut <= n_luts) ? r->lut : 0;
     cfg.film_var      = 0;
     cfg.look_strength = r->look_strength;
+    ui_lut_strength   = r->look_strength;
     cfg.look_sat      = r->look_sat;
     cfg.look_colour   = r->look_colour;
     cfg.lmonod        = r->lmonod;
@@ -3245,6 +3267,8 @@ static void gx9_boot_apply(void)
     feat_grain_changed();
     gx9_osd_clean_apply();
     g_mix_hash = 0u;
+    if (gx9_mix_or_lmonod_active()) { gx9_rebuild_mix_lut_if_needed(); g_mix_ready = 1u; }
+    else { g_mix_ready = 0u; }
     publish_isp_mbox(g_isp_hook_enabled);
 }
 
@@ -3277,6 +3301,8 @@ void gx9_boot_restore_default(int show_toast)
     cfg = snap.nova_cfg;
     cfg.live = 1;
     if (cfg.c24 > 1) cfg.c24 = 1;
+    if (cfg.cinelike < 0 || cfg.cinelike > 2) cfg.cinelike = 0;
+    ui_lut_strength = cfg.look_strength;
     if (cfg.lang != 1) cfg.lang = 0;
     if (cfg.look > look_count()) cfg.look = 0;
     if (cfg.lut > n_luts) cfg.lut = 0;
@@ -3394,10 +3420,12 @@ static void gx9_rebuild_mix_lut_if_needed(void)
     h = h * 33u ^ ((uint32_t)(cfg.look_strength & 0xff) << 16) ^ ((uint32_t)(ui_lut_strength & 0xff) << 8) ^ (uint32_t)(cfg.film_var & 0xff);
     h = h * 33u ^ ((uint32_t)gx9_split_hi << 16) ^ ((uint32_t)gx9_split_sh << 8) ^ (uint32_t)gx9_split_str ^ ((uint32_t)gx9_bw_filter << 24);
     const int *ms = &cfg.cm_s0, *mh = &cfg.cm_h0;
-    for (int i = 0; i < 8; i++) h = h * 33u ^ (uint32_t)(ms[i] + 128) ^ ((uint32_t)(mh[i] + 128) << 8);
+    int any_cm = 0;
+    for (int i = 0; i < 8; i++) {
+        h = h * 33u ^ (uint32_t)(ms[i] + 128) ^ ((uint32_t)(mh[i] + 128) << 8);
+        if (ms[i] != 0 || mh[i] != 0) any_cm = 1;
+    }
     if (h == g_mix_hash) return;
-    g_mix_hash = h;
-    g_mix_serial++;
 
     static uint8_t lut[2187]; /* static: NEVER allocate 2.2 KB on GX9 ISP task stack! */
     if (!feat_hw_table(lut)) {
@@ -3414,29 +3442,25 @@ static void gx9_rebuild_mix_lut_if_needed(void)
         }
     }
 
-    /* Split-toning target (cb, cr) offsets in 6-bit YCbCr space (-8..+8 at 100% strength):
-     * 0=Off, 1=Amber, 2=Teal, 3=Film Green, 4=Warm Red, 5=Cool Blue, 6=Magenta */
-    static const int8_t st_cb[7] = { 0, -7,  7, -3, -3,  8,  4 };
-    static const int8_t st_cr[7] = { 0,  7, -5, -6,  8, -2,  7 };
+    static const int8_t  st_cb[7]    = { 0, -7,  7, -3, -3,  8,  4 };
+    static const int8_t  st_cr[7]    = { 0,  7, -5, -6,  8, -2,  7 };
+    static const uint8_t bwf_r[5]    = { 77, 115, 166, 212,  46 };
+    static const uint8_t bwf_g[5]    = { 150, 125,  82,  40, 184 };
+    static const uint8_t bwf_b[5]    = { 29,  16,   8,   4,  26 };
+    /* Perceptual HSV hue band centers * 16 (0..5760 = 0..360 deg): R=0, O=30, Y=60, G=120, C=180, B=240, V=275, M=320 */
+    static const int16_t h_ctr16[8]  = { 0, 480, 960, 1920, 2880, 3840, 4400, 5120 };
+
     int sp_on = gx9_split_active();
     int sh_i = (gx9_split_sh >= 0 && gx9_split_sh <= 6) ? gx9_split_sh : 0;
     int hi_i = (gx9_split_hi >= 0 && gx9_split_hi <= 6) ? gx9_split_hi : 0;
     int sp_s = (gx9_split_str < 0) ? 0 : (gx9_split_str > 100 ? 100 : gx9_split_str);
+    int bwf  = (gx9_bw_filter >= 1 && gx9_bw_filter <= 4) ? gx9_bw_filter : 0;
 
-    static const int8_t sin_deg[16] = { 0, 2, 4, 7, 9, 11, 13, 15, 18, 20, 22, 24, 26, 28, 30, 32 }; /* *128 */
-    /* Classic B&W optical colour-filter RGB weights (sum = 256):
-     * 1=Yellow (darkens blue sky), 2=Orange (smooths skin + deep sky),
-     * 3=Red (dramatic black sky), 4=Green (brightens foliage + warm skin) */
-    static const uint8_t bwf_r[5] = { 77, 115, 166, 212,  46 };
-    static const uint8_t bwf_g[5] = { 150, 125,  82,  40, 184 };
-    static const uint8_t bwf_b[5] = { 29,  16,   8,   4,  26 };
-    int bwf = (gx9_bw_filter >= 1 && gx9_bw_filter <= 4) ? gx9_bw_filter : 0;
     for (int i = 0; i < 729; i++) {
         int idx = i * 3;
         int yv = lut[idx], cb = (int)lut[idx + 1] - 32, cr = (int)lut[idx + 2] - 32;
         int ncb = cb, ncr = cr;
         if (bwf > 0) {
-            /* Hardware 3D LUT B&W optical colour filter: YCbCr -> RGB -> weighted luma + film S-curve */
             int r = yv * 256 + 359 * cr;
             int g = yv * 256 - 88 * cb - 183 * cr;
             int b = yv * 256 + 454 * cb;
@@ -3449,33 +3473,105 @@ static void gx9_rebuild_mix_lut_if_needed(void)
             if (yv < 0) yv = 0; if (yv > 63) yv = 63;
             lut[idx] = (uint8_t)yv;
             ncb = 0; ncr = 0;
-        } else if (cfg.lmonod) {
-            /* L.Monochrome D: rich contrast S-curve + monochrome scaled by look_strength */
-            int str = (cfg.look > 0) ? cfg.look_strength : 100;
-            if (str < 0) str = 0; else if (str > 100) str = 100;
-            int d = yv - 32;
-            int dy = (d * (32 - (d < 0 ? -d : d))) / 128;
-            yv = yv + (dy * str) / 100;
-            if (yv < 0) yv = 0; if (yv > 63) yv = 63;
-            lut[idx] = (uint8_t)yv;
-            ncb = (cb * (100 - str)) / 100;
-            ncr = (cr * (100 - str)) / 100;
-        } else if ((cb | cr) != 0) {
-            int b = ycbcr_to_band8(cb, cr);
-            int sat = 100 + ms[b];
-            if (sat < 0) sat = 0;
-            if (sat > 200) sat = 200;
-            ncb = (cb * sat) / 100;
-            ncr = (cr * sat) / 100;
-            int dh = mh[b];
-            if (dh != 0) {
-                int adh = dh < 0 ? -dh : dh;
-                if (adh > 15) adh = 15;
-                int sn = (dh < 0 ? -sin_deg[adh] : sin_deg[adh]);
-                int cs = 128 - (adh * adh) / 6;
-                int rcb = (ncb * cs - ncr * sn) >> 7;
-                int rcr = (ncb * sn + ncr * cs) >> 7;
-                ncb = rcb; ncr = rcr;
+        } else {
+            int lm_str = cfg.lmonod ? ((cfg.look > 0) ? cfg.look_strength : 100) : 0;
+            if (lm_str < 0) lm_str = 0; else if (lm_str > 100) lm_str = 100;
+            if (any_cm && lm_str < 100 && (cb | cr) != 0) {
+                /* Pure-integer 6-bit BT.601 YCbCr -> 8-bit RGB -> smooth 8-band HSV -> tapered gamut-delta 6-bit YCbCr */
+                int y8  = (yv >= 63) ? 255 : (yv * 4);
+                int cb8 = cb * 4;
+                int cr8 = cr * 4;
+                int ru = y8 + ((359 * cr8 + 128) >> 8);
+                int gu = y8 - ((88 * cb8 + 183 * cr8 + 128) >> 8);
+                int bu = y8 + ((454 * cb8 + 128) >> 8);
+                int r = ru < 0 ? 0 : (ru > 255 ? 255 : ru);
+                int g = gu < 0 ? 0 : (gu > 255 ? 255 : gu);
+                int b = bu < 0 ? 0 : (bu > 255 ? 255 : bu);
+
+                int cmax = r > g ? (r > b ? r : b) : (g > b ? g : b);
+                int cmin = r < g ? (r < b ? r : b) : (g < b ? g : b);
+                int delta = cmax - cmin;
+                if (delta >= 4 && cmax >= 4) {
+                    int hue16;
+                    if (cmax == r) {
+                        hue16 = (960 * (g - b)) / delta;
+                        if (hue16 < 0) hue16 += 5760;
+                    } else if (cmax == g) {
+                        hue16 = 1920 + (960 * (b - r)) / delta;
+                    } else {
+                        hue16 = 3840 + (960 * (r - g)) / delta;
+                    }
+
+                    int b0 = 7, b1 = 0, h0 = 5120, h1 = 5760;
+                    for (int k = 0; k < 8; k++) {
+                        int j = (k + 1) & 7;
+                        int lo = h_ctr16[k];
+                        int hi = (j == 0) ? 5760 : h_ctr16[j];
+                        if (hue16 >= lo && hue16 <= hi) {
+                            b0 = k; b1 = j; h0 = lo; h1 = hi;
+                            break;
+                        }
+                    }
+                    int span = h1 - h0;
+                    int ds = ms[b0] + ((ms[b1] - ms[b0]) * (hue16 - h0)) / span;
+                    int dh_raw = mh[b0] + ((mh[b1] - mh[b0]) * (hue16 - h0)) / span;
+                    int dh16 = dh_raw * 40; /* -24..+24 -> -60..+60 deg (*16 = -960..+960) */
+
+                    if (ds != 0 || dh16 != 0) {
+                        int sat_mul = 100 + ds;
+                        if (sat_mul < 0) sat_mul = 0;
+                        if (sat_mul > 200) sat_mul = 200;
+                        int sat_q8 = (delta * 256) / cmax;
+                        sat_q8 = (sat_q8 * sat_mul + 50) / 100;
+                        if (sat_q8 < 0) sat_q8 = 0;
+                        if (sat_q8 > 256) sat_q8 = 256;
+
+                        int nh = hue16 + dh16;
+                        while (nh < 0) nh += 5760;
+                        while (nh >= 5760) nh -= 5760;
+
+                        int c = (cmax * sat_q8 + 128) >> 8;
+                        int m = cmax - c;
+                        int af = (nh % 1920) - 960;
+                        if (af < 0) af = -af;
+                        int x = (c * (960 - af) + 480) / 960;
+                        int sec = nh / 960;
+                        int nr = 0, ng = 0, nb = 0;
+                        if (sec == 0)      { nr = c; ng = x; nb = 0; }
+                        else if (sec == 1) { nr = x; ng = c; nb = 0; }
+                        else if (sec == 2) { nr = 0; ng = c; nb = x; }
+                        else if (sec == 3) { nr = 0; ng = x; nb = c; }
+                        else if (sec == 4) { nr = x; ng = 0; nb = c; }
+                        else               { nr = c; ng = 0; nb = x; }
+                        nr += m; ng += m; nb += m;
+
+                        /* Tapered cube.c gamut-delta preserves out-of-gamut YCbCr cell corners continuously at +-1..+-24 */
+                        int adh = dh16 < 0 ? -dh16 : dh16;
+                        int ex_w = (adh >= 960) ? 0 : (960 - adh);
+                        int ex_mul = ((sat_mul < 100 ? sat_mul : 100) * ex_w) / 960;
+                        nr += ((ru - r) * ex_mul) / 100;
+                        ng += ((gu - g) * ex_mul) / 100;
+                        nb += ((bu - b) * ex_mul) / 100;
+
+                        int ny8  = (77 * nr + 150 * ng + 29 * nb + 128) >> 8;
+                        int ncb8 = (-43 * nr - 85 * ng + 128 * nb + 128) >> 8;
+                        int ncr8 = (128 * nr - 107 * ng - 21 * nb + 128) >> 8;
+                        yv = (ny8 + 2) >> 2;
+                        if (yv < 0) yv = 0; else if (yv > 63) yv = 63;
+                        lut[idx] = (uint8_t)yv;
+                        ncb = ((ncb8 + 130) >> 2) - 32;
+                        ncr = ((ncr8 + 130) >> 2) - 32;
+                    }
+                }
+            }
+            if (cfg.lmonod) {
+                int d = yv - 32;
+                int dy = (d * (32 - (d < 0 ? -d : d))) / 128;
+                yv = yv + (dy * lm_str) / 100;
+                if (yv < 0) yv = 0; if (yv > 63) yv = 63;
+                lut[idx] = (uint8_t)yv;
+                ncb = (ncb * (100 - lm_str)) / 100;
+                ncr = (ncr * (100 - lm_str)) / 100;
             }
         }
         /* Hardware Split Toning: smooth shadow/highlight tint, tapering to 0 at pure black/white */
@@ -3502,7 +3598,15 @@ static void gx9_rebuild_mix_lut_if_needed(void)
         lut[idx + 1] = (uint8_t)ncb;
         lut[idx + 2] = (uint8_t)ncr;
     }
-    lut3d_pack(g_mix_packed, lut);
+
+    /* Pack into inactive ping-pong slot FIRST, fence with DMB ISH, then publish new slot & serial atomically! */
+    uint8_t next_slot = (uint8_t)(g_mix_slot ^ 1u);
+    lut3d_pack(g_mix_packed[next_slot], lut);
+    __asm__ volatile ("dmb ish" ::: "memory");
+    g_mix_hash = h;
+    g_mix_slot = next_slot;
+    g_mix_serial++;
+    __asm__ volatile ("dmb ish" ::: "memory");
 }
 
 static void gx9_organic_iq_edit(u8 *img, int lv)
@@ -3522,7 +3626,7 @@ static void gx9_organic_iq_edit(u8 *img, int lv)
         uint32_t cur = sp[i];
         sp[i] = (pct == 0u) ? 0u : (uint16_t)((cur * pct) / 100u);
     }
-    *(volatile uint8_t *)(img + 0x85cu)  = nr;
+    *(volatile uint16_t *)(img + 0x85cu) = (uint16_t)nr;
     *(volatile uint8_t *)(img + 0x1462u) = nr;
 }
 
@@ -3569,10 +3673,12 @@ static uint8_t *gx9_ip_push_hook(uint32_t type, uint32_t idx)
                 feat_ip_edit(image, type);
                 if (feat_lut) g_custom_lut_clear = 16u;
             }
-            /* Apply GX9 ROM Cinelike D flat dynamic-range 42B gamma curve (0x044CB4BC) when enabled */
-            if (cfg.cinelike && !cfg.look && !cfg.lut && !tone_active()) {
-                tone_install(image, (const u8 *)0x044CB4BCu);
-                chroma_install(image, 112); /* flat Cine-D saturation (-12%) */
+            /* Apply GX9 ROM Cinelike D (0x044CB564, flat high-DR) or Cinelike V (0x044CB4BC, cinema contrast) */
+            if (cfg.cinelike > 0 && !cfg.look && !tone_active()) {
+                const u8 *crec = (cfg.cinelike == 2) ? (const u8 *)0x044CB4BCu : (const u8 *)0x044CB564u;
+                int csat = (cfg.cinelike == 2) ? 96 : 88;
+                tone_install(image, crec);
+                if (!cfg.look_sat) chroma_install(image, csat);
             }
             /* Texture (video/live detail & NR reduction): ONLY for cfg.texture, never for film grain! */
             int tx = gx9_effective_grain_level(cfg.texture);
@@ -3584,7 +3690,7 @@ static uint8_t *gx9_ip_push_hook(uint32_t type, uint32_t idx)
                 gx9_organic_iq_edit(image, gx9_organic_iq);
             }
             if (g_mix_ready && gx9_mix_or_lmonod_active()) {
-                lut3d_apply_packed(image, g_mix_packed, g_mix_serial);
+                lut3d_apply_packed(image, g_mix_packed[g_mix_slot & 1u], g_mix_serial);
                 lut3d_set_flags(image, 7u);
                 g_custom_lut_clear = 16u;
             } else if (!feat_lut && g_custom_lut_clear > 0u) {
@@ -4022,6 +4128,14 @@ void nova_tick(uint32_t *key_status)
 
     int is_open = menu_is_open();
 
+    static uint32_t g_menu_close_swallow = 0u;
+    g_menu_close_swallow &= keys;
+    if (g_menu_close_swallow) {
+        if (key_status) *key_status &= ~g_menu_close_swallow;
+        keys &= ~g_menu_close_swallow;
+        rising &= ~g_menu_close_swallow;
+    }
+
     /* Anti-mistouch tripod screen lock: swallow all non-shutter/non-movie buttons & dials */
     if (!is_open && gx9_screen_lock) {
         if (key_status) *key_status &= (0x00000001u | 0x00000002u | 0x00002000u);
@@ -4155,6 +4269,11 @@ void nova_tick(uint32_t *key_status)
     is_open = menu_is_open();
 
     if (g_was_open && !is_open) {
+        g_menu_close_swallow = keys & (K_UP | K_DOWN | K_LEFT | K_RIGHT |
+                                       K_MENU | K_FN2 | K_PLAY | K_DISP | GX9_KEY_FN);
+        if (g_menu_close_swallow && key_status) {
+            *key_status &= ~g_menu_close_swallow;
+        }
         volatile nova_io_mbox_t *io2 = (volatile nova_io_mbox_t *)NOVA_IO_MBOX_PA;
         io2->nova_osd_pa = 0u;
         g_was_open = 0;
@@ -4174,6 +4293,9 @@ void nova_tick(uint32_t *key_status)
         if (fl_now != g_float_prev_open || (fl_now && fl_hash != g_float_prev_hash)) {
             g_float_prev_open = fl_now;
             g_float_prev_hash = fl_hash;
+            if (gx9_mix_or_lmonod_active()) { gx9_rebuild_mix_lut_if_needed(); g_mix_ready = 1u; }
+            else { g_mix_ready = 0u; }
+            { int gl = g_ab_bypass ? 0 : gx9_effective_grain_level(feat_grain_level()); if (gl > 0 && (int)(g_grain_st & 0xfu) != gl) grain_set(gl, 0); else if (gl <= 0 && (g_grain_hooked || g_still_grain_hooked)) grain_off(); }
             if (g_plain_stable_ticks >= 25u) update_closed_hud(1);
         }
         if (gx9_steady_1a_poll(keys, is_open) && g_plain_stable_ticks >= 25u) {
@@ -4209,6 +4331,9 @@ void nova_tick(uint32_t *key_status)
 
     int anim = menu_animating() && ((g_tick_cnt % 10u) == 0u);
     if (g_need_redraw || anim) {
+        if (gx9_mix_or_lmonod_active()) { gx9_rebuild_mix_lut_if_needed(); g_mix_ready = 1u; }
+        else { g_mix_ready = 0u; }
+        { int gl = g_ab_bypass ? 0 : gx9_effective_grain_level(feat_grain_level()); if (gl > 0 && (int)(g_grain_st & 0xfu) != gl) grain_set(gl, 0); else if (gl <= 0 && (g_grain_hooked || g_still_grain_hooked)) grain_off(); }
         render_and_flip();
         g_need_redraw = 0;
     }
