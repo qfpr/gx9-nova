@@ -27,6 +27,7 @@ NOVA_DEV = ROOT / "nova-zh-cn/developer"
 RELEASE_101_SHA256 = "62ce5e0c962e0a1bfdbc0d6055a25987bc794b7fd13fb5fd0cf1c9aabbe18a58"
 RELEASE_102_SHA256S = {
     "6ed99c36cfabfa09e9ad3c0f2331d13dee27fe7c16bf28f8215ea14b9450de91",
+    "9c599dd1a71e2714bb73feba8df273a17ccfeb8e41392dc1209d5d9963a21f35",
 }
 
 
@@ -552,19 +553,12 @@ void gx9_ext_reset_all(void)
     assert old_hud_bbox in s
     s = s.replace(old_hud_bbox, new_hud_bbox, 1)
 
-    # 0a. Strictly isolate 1280-stride menu framebuffers (NOVA_FB0/FB1) from 864-stride Live-View HUD buffers!
-    old_fbs = """#define NOVA_FB0_PA         0x10E00000u
-#define NOVA_FB1_PA         0x11184000u
-#define NOVA_HUD_PA         0x11520000u   /* 864 * 480 * 4 = 1.58 MiB transparent overlay */
-#define HUD_CACHED_0        0x01520000u   /* uncached PA 0x11520000 (NOVA_HUD_PA) */
-#define HUD_CACHED_1        0x01184000u   /* uncached PA 0x11184000 (NOVA_FB1_PA, idle when !menu_is_open()) */"""
-    new_fbs = """#define NOVA_FB0_PA         0x10E00000u   /* 1280*480*4 = 0x258000 (0x10E00000..0x11057FFF) */
-#define NOVA_FB1_PA         0x11058000u   /* 1280*480*4 = 0x258000 (0x11058000..0x112AFFFF) */
-#define NOVA_HUD_PA         0x11520000u   /* 864*480*4  = 0x195000 (0x11520000..0x116B4FFF) */
-#define HUD_CACHED_0        0x01520000u   /* uncached PA 0x11520000 (NOVA_HUD_PA) */
-#define HUD_CACHED_1        0x012B0000u   /* uncached PA 0x112B0000..0x11444FFF (100% isolated from NOVA_FB0/FB1!) */"""
-    assert old_fbs in s
-    s = s.replace(old_fbs, new_fbs, 1)
+    # 0a. Verify High-DDR isolated framebuffers (0x1B100000..0x1BB5FFFF, 100% outside Core-3 Linux!)
+    assert "#define NOVA_FB0_PA         0x1B440000u" in s
+    assert "#define NOVA_FB1_PA         0x1B7D0000u" in s
+    assert "#define NOVA_HUD_PA         0x1B100000u" in s
+    assert "#define HUD_CACHED_0        0x0B100000u" in s
+    assert "#define HUD_CACHED_1        0x0B2A0000u" in s
 
     # 0. Forward-declare native-menu hooks & VBlank fast-flip API right before g_nova_cur_fb_pa
     fwd = """
@@ -683,18 +677,25 @@ static uint32_t gx9_avio_fast_flip_hook(uint32_t *pkt)
     )
     assert n_rf == 1
 
-    # 4. Include gx9_natmenu.inc right before nova_init()
+    # 4. Include gx9_natmenu.inc right before nova_init() and reset natmenu state on Wi-Fi suspend
     anchor_init = "/* ---- NOVA Entry Points ---- */"
     assert anchor_init in s
     s = s.replace(anchor_init, '#include "gx9_natmenu.inc"\n\n' + anchor_init, 1)
+    old_wf_prep = "    g_float_open = 0u;"
+    new_wf_prep = "    gx9_natmenu_wifi_suspend();\n    g_float_open = 0u;"
+    assert old_wf_prep in s
+    s = s.replace(old_wf_prep, new_wf_prep, 1)
 
     # 5. Boot cleanly to Live View (no forced SC_HOME modal on boot) & init natmenu
     old_boot_open = """    /* Open NOVA Home screen immediately on boot and flip OSD! */
-    menu_open();
-    g_was_open = 1;
-    g_need_redraw = 1;
-    render_and_flip();"""
+    if (!was_resuming) {
+        menu_open();
+        g_was_open = 1;
+        g_need_redraw = 1;
+        render_and_flip();
+    }"""
     new_boot_open = """    /* Initialize Native Panasonic Stock-Menu Fusion (boots straight to clean Live View) */
+    (void)was_resuming;
     gx9_natmenu_init();"""
     assert old_boot_open in s
     s = s.replace(old_boot_open, new_boot_open, 1)
@@ -869,11 +870,32 @@ def main() -> None:
         "-ffreestanding", "-nostdlib", "-fno-builtin", "-fno-stack-protector",
         "-fno-jump-tables", "-fno-unwind-tables", "-fno-asynchronous-unwind-tables",
         "-w", "-DCUBE_HOST", "-DCN_HOST", "-DNOVA_NO_S9", "-DGX9_ND_TEST",
+        "-I", str(OBJ_OUT),
         "-I", str(ROOT / "nova"),
         "-I", str(ROOT / "nova/inc"),
         "-I", str(NOVA_DEV / "cn/src"),
         "-I", str(NOVA_DEV / "src"),
     ]
+
+    # Build standalone Wi-Fi / Core-3 Guard @ 0x04761000 (0-VFP checked)
+    wfgd_o = OBJ_OUT / "wifi_guard.o"
+    wfgd_bin = OBJ_OUT / "wifi_guard.bin"
+    compile_soft_checked(cflags, ROOT / "nova/stub/wifi_guard.c", wfgd_o, ["-Oz"])
+    subprocess.run(
+        [sys.executable, str(ROOT / "nova/link_flat.py"), "0x04761000", str(wfgd_bin), str(wfgd_o)],
+        stdout=subprocess.DEVNULL,
+        check=True,
+    )
+    wfgd_bytes = wfgd_bin.read_bytes()
+    assert 64 <= len(wfgd_bytes) <= 3584, f"wifi_guard.bin out of bounds: {len(wfgd_bytes)} B"
+    wfgd_rows = [",".join(f"0x{x:02x}u" for x in wfgd_bytes[i:i + 16]) for i in range(0, len(wfgd_bytes), 16)]
+    (OBJ_OUT / "wifi_guard_blob.h").write_text(
+        f"/* Auto-generated from wifi_guard.bin ({len(wfgd_bytes)} bytes @ 0x04761000) */\n"
+        f"static const uint8_t g_wifi_guard_blob[{len(wfgd_bytes)}] = {{\n    "
+        + ",\n    ".join(wfgd_rows)
+        + "\n};\n",
+        encoding="utf-8",
+    )
 
     modules: list[tuple[str, Path, list[str]]] = [
         ("gx9_plat", plat_c, [

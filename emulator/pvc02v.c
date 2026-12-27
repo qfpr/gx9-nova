@@ -48,6 +48,32 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <dispatch/dispatch.h>
+#endif
+
+static inline void pvc02v_parallel_for(size_t count,
+                                       void (*fn)(size_t idx, void *ctx),
+                                       void *ctx)
+{
+    if (count == 0) {
+        return;
+    }
+    if (count == 1) {
+        fn(0, ctx);
+        return;
+    }
+#ifdef __APPLE__
+    dispatch_queue_t q = dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0);
+    dispatch_apply(count, q, ^(size_t i) {
+        fn(i, ctx);
+    });
+#else
+    for (size_t i = 0; i < count; i++) {
+        fn(i, ctx);
+    }
+#endif
+}
 #ifdef _WIN32
 /* windows.h comes in via qemu/osdep.h -> sysemu/os-win32.h.
  * Route fopen() through glib so UTF-8 (e.g. Chinese) paths work. */
@@ -180,6 +206,9 @@ typedef struct PVC02VState {
     MemoryRegion alias1;        /* 0x10000000-0x1FFFFFFF → DDR 0x0-0x0FFFFFFF
                                  * （真机 0x1 别名窗口：pb1 代码物理落 0x17DF0000，
                                  * 链接 VA 0x07E67C4C 经此命中，P5 方案 D） */
+    MemoryRegion alias9;        /* 0x90000000-0x9FFFFFFF → DDR 0x0-0x0FFFFFFF
+                                 * （真机 0x9 非缓存高别名窗口：核3 Linux zboot/dtb/zimage/slram0..1
+                                 *   与 ICC2 共享内存环全部位于 0x90120000..0x93DFFFFF） */
     MemoryRegion alias4;        /* 0x40000000-0x5FFFFFFF → DDR 0x0-0x1FFFFFFF
                                  * （真机非缓存别名窗口：L1 0x441 段 0x2002） */
     MemoryRegion aliasC;        /* 0xC0000000-0xDFFFFFFF → DDR 0x0-0x1FFFFFFF
@@ -217,6 +246,8 @@ typedef struct PVC02VState {
     DeviceState *sp804[PVC02V_SP804_CHANNELS];
     MemoryRegion sp804_win[PVC02V_SP804_CHANNELS];
     PVC02VTimerPulse sp804_pulse[PVC02V_SP804_CHANNELS];
+    DeviceState *core3_sp804;
+    MemoryRegion core3_sp804_win;
     MemoryRegion ddr_phy;
     uint32_t ddr_phy_regs[PVC02V_DDR_PHY_SIZE / 4];
     MemoryRegion flash;         /* NAND controller at 0x60001000 */
@@ -377,6 +408,10 @@ typedef struct PVC02VState {
     uint8_t sd_acmd22_buf[4];
     uint8_t sd_acmd22_pos;
     bool sec_released;          /* 副核 CPU1/2 已释放进 program */
+    bool cpu3_boot_pending;     /* 核3 Linux 自旋表唤醒进行中 */
+    uint32_t cpu3_boot_cnt;     /* 核3 Linux 累计启动次数 */
+    char core3_uart_line[256];
+    uint32_t core3_uart_pos;
     QEMUTimer *smp_timer;
     QEMUTimer *sched_timer;     /* SGI14 tick 代发（驱动调度器，仿 S5） */
     QEMUTimer *res_timer;       /* 资源服务 shim（FTL map0 + EEPROM bit6） */
@@ -444,6 +479,16 @@ typedef struct PVC02VState {
     float ae_native_visual_ev;  /* exposure offset for rendering lv_fb & stills */
     uint32_t ae_native_last_cnt;
     bool ae_native_calibrated;
+    bool ae_dma_valid;
+    int32_t ae_dma_gain_q16;
+    uint16_t ae_dma_ob[4];
+    uint8_t ae_dma_cache[36u * 640u];
+    bool nd_scene_motion;       /* flowing waterfall + high-ISO shadow test scene (PVC02V_ND_SCENE=1 or key W) */
+    bool nd_fixed_phase;        /* deterministic phase=0 per shot for A/B ND comparison (PVC02V_ND_FIXED_PHASE=1) */
+    uint32_t nd_shot_seq;       /* increments once per shutter release (shared by 20MP JPEG + 1440x1080 ScreenNail) */
+    float *nd_stack_lin;        /* cached raw_w * raw_h * 3 linear RGB after N-frame uint16_t 12-bit RAW stacking */
+    uint64_t nd_stack_key;
+    bool nd_stack_valid;
 
     /* --- EXTIRQ0/1, Front/Rear Command Dials & Capacitive Touch (pvc02v_input_ext.inc) --- */
     MemoryRegion extirq_mr[2];
@@ -2078,6 +2123,15 @@ static inline uint8_t pvc02v_nova_night_get(const PVC02VState *s, uint8_t *out_l
     return (nm <= 5u) ? nm : 0u;
 }
 
+static inline uint8_t pvc02v_nova_nd_lv_dim_get(const PVC02VState *s)
+{
+    if (!s->ram_ptr || 0x01518028u > PVC02V_RAM_SIZE) {
+        return 0u;
+    }
+    uint8_t d = s->ram_ptr[0x01518000u + 34u];
+    return (d <= 3u) ? d : 0u;
+}
+
 static uint32_t pvc02v_osd_front_pa(const PVC02VState *s)
 {
     uint32_t nova_pa = pvc02v_nova_osd_pa(s);
@@ -2582,6 +2636,9 @@ static void pvc02v_osd_refresh(PVC02VState *s)
             uint8_t night_luma = 0u;
             uint8_t night_lv = pvc02v_nova_night_get(s, &night_luma);
             uint32_t night_scale = night_lv ? (72u + (uint32_t)night_lv * 36u) : 256u;
+            static const uint16_t nd_dim_scale[4] = { 256u, 136u, 100u, 73u };
+            uint8_t nd_dim = (lv_en && !nova_active && !night_lv) ? pvc02v_nova_nd_lv_dim_get(s) : 0u;
+            uint32_t lv_nd_scale = nd_dim_scale[nd_dim];
             bool lv_1to1 = (w == PVC02V_LV_W && h == PVC02V_LV_H);
             min_y = h;
             max_y = -1;
@@ -2610,6 +2667,12 @@ static void pvc02v_osd_refresh(PVC02VState *s)
                         uint32_t bg = lv_row
                             ? lv_row[lv_1to1 ? x : (x * PVC02V_LV_W) / w]
                             : 0x0016191Eu;
+                        if (lv_en && lv_nd_scale < 256u) {
+                            uint32_t lr = (((bg >> 16) & 0xffu) * lv_nd_scale + 128u) >> 8;
+                            uint32_t lg = (((bg >> 8)  & 0xffu) * lv_nd_scale + 128u) >> 8;
+                            uint32_t lb = ((bg         & 0xffu) * lv_nd_scale + 128u) >> 8;
+                            bg = (lr << 16) | (lg << 8) | lb;
+                        }
                         if (lv_en && s->raw_zebra_mode != 0u && s->raw_zebra_thresh > 0u) {
                             uint32_t lr = (bg >> 16) & 0xffu;
                             uint32_t lg = (bg >> 8) & 0xffu;
@@ -2761,7 +2824,8 @@ static void pvc02v_gfx_update(void *opaque)
         pvc02v_nova_hud_pa(s, &hud_seq);
         uint8_t nl = 0;
         uint32_t nm = pvc02v_nova_night_get(s, &nl);
-        uint32_t combined_seq = hud_seq ^ ((nm << 28) | ((uint32_t)nl << 27));
+        uint32_t nd = pvc02v_nova_nd_lv_dim_get(s);
+        uint32_t combined_seq = hud_seq ^ ((nm << 28) | ((uint32_t)nl << 27) | (nd << 24));
         if (combined_seq != s->nova_hud_last_seq) {
             s->nova_hud_last_seq = combined_seq;
             s->osd_dirty = true;
@@ -3210,6 +3274,14 @@ static void pvc02v_key_event(DeviceState *dev, QemuConsole *src, InputEvent *evt
         }
     } else if (q == Q_KEY_CODE_L) {
         s->focus_mode = (s->focus_mode + 1) % 3;
+    } else if (q == Q_KEY_CODE_W) {
+        s->nd_scene_motion = !s->nd_scene_motion;
+        s->nd_stack_valid = false;
+        fprintf(stderr, "[pvc02v] Simulated ND flowing-water scene: %s\n",
+                s->nd_scene_motion ? "ON" : "OFF");
+        pvc02v_raw_isp_tick(s, true);
+        s->osd_dirty = true;
+        return;
     } else {
         return;
     }
@@ -3236,11 +3308,27 @@ static const QemuInputHandler pvc02v_kbd_handler = {
 static uint64_t pvc02v_pvcpf_read(void *opaque, hwaddr offset, unsigned size)
 {
     PVC02VState *s = opaque;
+    unsigned ch = (unsigned)((offset >> 12) & 0x7ULL);
     hwaddr reg = offset & 0xFFFULL;
     uint32_t v = 0;
     unsigned i;
+    /* Core-3 Linux console UART3 @ 0x7F053000 (standard ARM PL011 AMBA PrimeCell) */
+    if (ch == 3u) {
+        static const uint8_t pl011_id[8] = {
+            0x11, 0x10, 0x04, 0x00, 0x0d, 0xf0, 0x05, 0xb1
+        };
+        if (reg >= 0xFE0 && reg <= 0xFFC) {
+            return pl011_id[(reg - 0xFE0) >> 2];
+        }
+        if ((reg & ~3u) == 0x18) {
+            return 0x90; /* UARTFR: TXFE (0x80) | RXFE (0x10) */
+        }
+        if ((reg & ~3u) == 0x00) {
+            return 0;
+        }
+    }
     if ((reg & ~3u) == 0x18) {
-        return 0x10;            /* bit4 = RX ready */
+        return 0x10;            /* bit4 = RX ready (RTOS PVCPF @ 0x7F052000) */
     }
     if ((reg & ~3u) == 0x00) {
         return 0;               /* RX data: benign null byte */
@@ -3255,10 +3343,25 @@ static void pvc02v_pvcpf_write(void *opaque, hwaddr offset, uint64_t value,
                                unsigned size)
 {
     PVC02VState *s = opaque;
+    unsigned ch = (unsigned)((offset >> 12) & 0x7ULL);
     hwaddr reg = offset & 0xFFFULL;
     unsigned i;
+    if (ch == 3u && (reg & ~3u) == 0x00) {
+        char c = (char)(value & 0xff);
+        if (getenv("PVC02V_CORE3_LOG")) {
+            if (c == '\n' || s->core3_uart_pos >= sizeof(s->core3_uart_line) - 1) {
+                s->core3_uart_line[s->core3_uart_pos] = '\0';
+                if (s->core3_uart_pos > 0) {
+                    fprintf(stderr, "[CORE3] %s\n", s->core3_uart_line);
+                }
+                s->core3_uart_pos = 0;
+            } else if (c != '\r' && (uint8_t)c >= 0x20) {
+                s->core3_uart_line[s->core3_uart_pos++] = c;
+            }
+        }
+    }
     if ((reg & ~3u) == 0x00 && getenv("PVC02V_UART_TRACE")) {
-        fprintf(stderr, "PVCPF_TX %02x\n", (unsigned)(value & 0xff));
+        fprintf(stderr, "PVCPF_TX(ch=%u) %02x\n", ch, (unsigned)(value & 0xff));
     }
     for (i = 0; i < size && (offset + i) < sizeof(s->pvcpf_regs); i++) {
         s->pvcpf_regs[offset + i] = (value >> (8 * i)) & 0xff;
@@ -4280,6 +4383,15 @@ static void pvc02v_init(MachineState *machine)
                              &s->ram, 0, 0x10000000);
     memory_region_add_subregion_overlap(sysmem, 0x10000000, &s->alias1, 2);
 
+    /* 0x90000000 非缓存高别名窗口（真机 loader3 L1 0x900..0x9FF 段 = DDR 0x0..0x0FFFFFFF）：
+     * 核3 Linux 的 zboot(0x90120000)、ICC2 共享内存环(0x9013xxxx)、System RAM(0x90200000..0x930FFFFF)
+     * 与 slram0/1(0x93100000..0x93DFFFFF) 均与 RTOS 的 0x0xxxxxxx / 0x1xxxxxxx 指向同一物理 DDR。 */
+    if (machine->smp.cpus >= 4 || (getenv("PVC02V_ALIAS9") && strcmp(getenv("PVC02V_ALIAS9"), "0") != 0)) {
+        memory_region_init_alias(&s->alias9, NULL, "pvc02v.alias9",
+                                 &s->ram, 0, 0x10000000);
+        memory_region_add_subregion_overlap(sysmem, 0x90000000, &s->alias9, 2);
+    }
+
     /* 0x40000000 非缓存 DDR 别名窗口：真机 L1 0x400-0x5FF 段 identity
      * 映射（0x2002 属性），0x600+ 是 SRAM/外设 identity——DDR 窗口精确
      * 止于 0x60000000。0x40000000-0x5FFFFFFF → DDR 0x0-0x1FFFFFFF。
@@ -4749,6 +4861,22 @@ static void pvc02v_init(MachineState *machine)
         }
     }
 
+    /* Full AMBA SP804 dual-timer block #10 @ 0x7F02A000..0x7F02AFFF for Core-3 Linux
+     * (dtb.bin: timer@7f02a000, tim_clk=27MHz, SPI 0x18 = INTID 56, level-high, incl. +0xFE0 PrimeCell ID). */
+    if (machine->smp.cpus >= 4) {
+        DeviceState *c3t = qdev_new(TYPE_SP804);
+        SysBusDevice *c3sbd = SYS_BUS_DEVICE(c3t);
+        qdev_prop_set_uint32(c3t, "freq0", 27000000);
+        qdev_prop_set_uint32(c3t, "freq1", 27000000);
+        sysbus_realize_and_unref(c3sbd, &error_fatal);
+        memory_region_init_alias(&s->core3_sp804_win, NULL, "pvc02v.sp804.core3",
+                                 sysbus_mmio_get_region(c3sbd, 0), 0, 0x1000);
+        memory_region_add_subregion_overlap(sysmem, PVC02V_SP804_BASE + 10 * PVC02V_SP804_STRIDE,
+                                            &s->core3_sp804_win, 2);
+        sysbus_connect_irq(c3sbd, 0, qdev_get_gpio_in(s->gic, 24));
+        s->core3_sp804 = c3t;
+    }
+
     /* prime both counters of every SP804 block into free-running 32-bit
      * mode (CTRL = ENABLE|32BIT = 0x82), matching the S5 boot flow, so the
      * factory DDR-init delay loop sees the counter advance immediately. */
@@ -4892,6 +5020,51 @@ static void pvc02v_init(MachineState *machine)
  * CPACR/FPEXC and races the core to the scheduler's vpop at 0x04319950).  VFP
  * is enabled here exactly as loader3 0x80002600 does per core on real hardware
  * (CPACR CP10/11 + NSACR + FPEXC.EN); without it the vpop UNDEFs. */
+static void pvc02v_cpu3_boot_on_vcpu(CPUState *cs, run_on_cpu_data data)
+{
+    PVC02VState *s = data.host_ptr;
+    ARMCPU *cpu = ARM_CPU(cs);
+    uint32_t entry = 0;
+
+    address_space_read(&address_space_memory, 0x90128000ULL,
+                       MEMTXATTRS_UNSPECIFIED, &entry, 4);
+    if (entry != 0x90120000u) {
+        return;
+    }
+    {
+        /* Re-arm spin-table mailbox to 0xFFFFFFFF (matching loader3.bin 0x3b0..0x3b8)
+         * so subsequent post-Wi-Fi / Bluetooth Core-3 reboots writing 0x90120000 re-trigger cleanly! */
+        uint32_t sentinel = 0xFFFFFFFFu;
+        address_space_write(&address_space_memory, 0x90128000ULL,
+                            MEMTXATTRS_UNSPECIFIED, &sentinel, 4);
+    }
+
+    /* Cleanly reset CPU3 MMU/TLB/caches (handles both cold boot and post-Wi-Fi Core-3 reboots) */
+    cpu_reset(cs);
+    cpu->env.regs[15] = 0x90120000u;
+    cpu->env.uncached_cpsr &= ~CACHED_CPSR_BITS;
+    cpsr_write(&cpu->env, ARM_CPU_MODE_SVC | CPSR_I | CPSR_F,
+               0xFFFFFFFFu, CPSRWriteRaw);
+    cpu->env.cp15.cpacr_el1 |= 0x00F00000; /* CP10/CP11 = 3 */
+    cpu->env.cp15.nsacr |= 0x00000C00;     /* NS CP10/CP11 */
+    cpu->env.vfp.xregs[ARM_VFP_FPEXC] = 0x40000000;
+    arm_rebuild_hflags(&cpu->env);
+    {
+        uint32_t one = 1, pmr = 0xF0;
+        hwaddr gicc = PVC02V_GIC_CPUIF + 3 * PVC02V_GIC_STRIDE;
+        address_space_write(&address_space_memory, gicc + 0x00,
+                            MEMTXATTRS_UNSPECIFIED, &one, 4);
+        address_space_write(&address_space_memory, gicc + 0x04,
+                            MEMTXATTRS_UNSPECIFIED, &pmr, 4);
+    }
+    cpu->power_state = PSCI_ON;
+    cs->halted = 0;
+    s->cpu3_boot_cnt++;
+    fprintf(stderr, "SMP: released CPU3 (Core-3 Linux #%u) -> 0x90120000\n",
+            s->cpu3_boot_cnt);
+    cpu_resume(cs);
+}
+
 static void pvc02v_smp_tick(void *opaque)
 {
     PVC02VState *s = opaque;
@@ -4904,7 +5077,7 @@ static void pvc02v_smp_tick(void *opaque)
                            MEMTXATTRS_UNSPECIFIED, &slot1, 4);
         if (mailbox == 1 && slot1 == PVC02V_SMP_POISON) {
             int n;
-            for (n = 1; n <= 2 && n < PVC02V_MAX_CPUS; n++) {
+            for (n = 1; n <= 2 && n < PVC02V_MAX_CPUS && s->cpus[n]; n++) {
                 CPUState *cs = CPU(s->cpus[n]);
                 ARMCPU *cpu = ARM_CPU(cs);
                 cpu_synchronize_state(cs);
@@ -4936,9 +5109,28 @@ static void pvc02v_smp_tick(void *opaque)
             s->sec_released = true;
             fprintf(stderr, "SMP: released CPU1/2 -> %#llx (boot dispatch, VFP on)\n",
                     (unsigned long long)PVC02V_SEC_BOOT);
-            return;
         }
-    } else {
+    }
+
+    /* Monitor Core-3 Linux spin-table release mailbox @ 0x90128000 (written to 0x90120000
+     * by RTOS 0x04200514 on cold boot and after every 0x5004 Wi-Fi/BT Core-3 reboot;
+     * zboot.bin immediately writes 3 to 0x90128000 upon entry). */
+    if (s->cpus[3]) {
+        uint32_t c3_mbox = 0;
+        address_space_read(&address_space_memory, 0x90128000ULL,
+                           MEMTXATTRS_UNSPECIFIED, &c3_mbox, 4);
+        if (c3_mbox == 0x90120000u) {
+            if (!s->cpu3_boot_pending) {
+                s->cpu3_boot_pending = true;
+                async_run_on_cpu(CPU(s->cpus[3]), pvc02v_cpu3_boot_on_vcpu,
+                                 RUN_ON_CPU_HOST_PTR(s));
+            }
+        } else if (s->cpu3_boot_pending) {
+            s->cpu3_boot_pending = false;
+        }
+    }
+
+    if (s->sec_released && !s->cpus[3]) {
         return;
     }
     timer_mod_ns(s->smp_timer,

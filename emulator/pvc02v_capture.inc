@@ -245,7 +245,7 @@ typedef struct PVC02VJpegBitWriter {
     uint8_t *buf;
     size_t cap;
     size_t pos;
-    uint32_t bitbuf;
+    uint64_t bitbuf;
     int bitcnt;
     bool overflow;
 } PVC02VJpegBitWriter;
@@ -266,12 +266,12 @@ static inline void pvc02v_jbw_put_be16(PVC02VJpegBitWriter *bw, uint16_t v)
 }
 
 static inline void pvc02v_jbw_put_bits(PVC02VJpegBitWriter *bw,
-                                       uint32_t code, int nbits)
+                                       uint64_t code, int nbits)
 {
     if (nbits <= 0) {
         return;
     }
-    bw->bitbuf = (bw->bitbuf << nbits) | (code & ((1u << nbits) - 1u));
+    bw->bitbuf = (bw->bitbuf << nbits) | (code & ((1ULL << nbits) - 1ULL));
     bw->bitcnt += nbits;
     while (bw->bitcnt >= 8) {
         bw->bitcnt -= 8;
@@ -319,13 +319,8 @@ static void pvc02v_jpeg_write_dht(PVC02VJpegBitWriter *bw,
 
 static inline int pvc02v_jpeg_vli_cat(int val)
 {
-    int a = (val < 0) ? -val : val;
-    int cat = 0;
-    while (a > 0) {
-        a >>= 1;
-        cat++;
-    }
-    return cat;
+    unsigned int a = (unsigned int)(val < 0 ? -val : val);
+    return a ? (32 - __builtin_clz(a)) : 0;
 }
 
 static inline uint32_t pvc02v_jpeg_vli_bits(int val, int cat)
@@ -333,62 +328,130 @@ static inline uint32_t pvc02v_jpeg_vli_bits(int val, int cat)
     return (val < 0) ? (uint32_t)(val + ((1 << cat) - 1)) : (uint32_t)val;
 }
 
-/* Encode one 8x8 level-shifted block via separable FDCT + quantize + Huffman */
-static void pvc02v_jpeg_encode_block(PVC02VJpegBitWriter *bw,
-                                     const float block[64],
-                                     const float inv_qt[64],
-                                     const uint16_t dc_code[256],
-                                     const uint8_t dc_size[256],
-                                     const uint16_t ac_code[256],
-                                     const uint8_t ac_size[256],
-                                     int *prev_dc)
+/*
+ * Fast 5-multiply Arai-Agui-Nakajima (AAN) separable butterfly 8x8 FDCT +
+ * quantization into zigzag order. Scale factors (8 * aanscale[v] * aanscale[u])
+ * are pre-folded into aan_inv_qt[64].
+ */
+static inline uint8_t pvc02v_jpeg_fdct_quant_block(const float block[64],
+                                                   const float aan_inv_qt[64],
+                                                   int16_t qzz[64])
 {
-    const float (*ct)[8] = g_pvc02v_jpeg_tbl.cos_tbl;
     float tmp[64];
-    int qzz[64];
+    float dct[64];
 
-    /* Pass 1: 1D FDCT across rows */
+    /* Pass 1: 1D AAN FDCT across rows */
     for (int y = 0; y < 8; y++) {
         const float *row = block + y * 8;
         float *trow = tmp + y * 8;
-        for (int u = 0; u < 8; u++) {
-            const float *cu = ct[u];
-            trow[u] = row[0] * cu[0] + row[1] * cu[1] +
-                      row[2] * cu[2] + row[3] * cu[3] +
-                      row[4] * cu[4] + row[5] * cu[5] +
-                      row[6] * cu[6] + row[7] * cu[7];
-        }
+
+        float tmp0 = row[0] + row[7];
+        float tmp7 = row[0] - row[7];
+        float tmp1 = row[1] + row[6];
+        float tmp6 = row[1] - row[6];
+        float tmp2 = row[2] + row[5];
+        float tmp5 = row[2] - row[5];
+        float tmp3 = row[3] + row[4];
+        float tmp4 = row[3] - row[4];
+
+        float tmp10 = tmp0 + tmp3;
+        float tmp13 = tmp0 - tmp3;
+        float tmp11 = tmp1 + tmp2;
+        float tmp12 = tmp1 - tmp2;
+
+        trow[0] = tmp10 + tmp11;
+        trow[4] = tmp10 - tmp11;
+
+        float z1 = (tmp12 + tmp13) * 0.707106781f;
+        trow[2] = tmp13 + z1;
+        trow[6] = tmp13 - z1;
+
+        tmp10 = tmp4 + tmp5;
+        tmp11 = tmp5 + tmp6;
+        tmp12 = tmp6 + tmp7;
+
+        float z5 = (tmp10 - tmp12) * 0.382683433f;
+        float z2 = 0.541196100f * tmp10 + z5;
+        float z4 = 1.306562965f * tmp12 + z5;
+        float z3 = tmp11 * 0.707106781f;
+
+        float z11 = tmp7 + z3;
+        float z13 = tmp7 - z3;
+
+        trow[5] = z13 + z2;
+        trow[3] = z13 - z2;
+        trow[1] = z11 + z4;
+        trow[7] = z11 - z4;
     }
 
-    /* Pass 2: 1D FDCT down columns + quantize */
-    float dct[64];
+    /* Pass 2: 1D AAN FDCT down columns */
     for (int u = 0; u < 8; u++) {
-        float c0 = tmp[0 * 8 + u], c1 = tmp[1 * 8 + u];
-        float c2 = tmp[2 * 8 + u], c3 = tmp[3 * 8 + u];
-        float c4 = tmp[4 * 8 + u], c5 = tmp[5 * 8 + u];
-        float c6 = tmp[6 * 8 + u], c7 = tmp[7 * 8 + u];
-        for (int v = 0; v < 8; v++) {
-            const float *cv = ct[v];
-            dct[v * 8 + u] = c0 * cv[0] + c1 * cv[1] +
-                             c2 * cv[2] + c3 * cv[3] +
-                             c4 * cv[4] + c5 * cv[5] +
-                             c6 * cv[6] + c7 * cv[7];
-        }
+        float tmp0 = tmp[0 * 8 + u] + tmp[7 * 8 + u];
+        float tmp7 = tmp[0 * 8 + u] - tmp[7 * 8 + u];
+        float tmp1 = tmp[1 * 8 + u] + tmp[6 * 8 + u];
+        float tmp6 = tmp[1 * 8 + u] - tmp[6 * 8 + u];
+        float tmp2 = tmp[2 * 8 + u] + tmp[5 * 8 + u];
+        float tmp5 = tmp[2 * 8 + u] - tmp[5 * 8 + u];
+        float tmp3 = tmp[3 * 8 + u] + tmp[4 * 8 + u];
+        float tmp4 = tmp[3 * 8 + u] - tmp[4 * 8 + u];
+
+        float tmp10 = tmp0 + tmp3;
+        float tmp13 = tmp0 - tmp3;
+        float tmp11 = tmp1 + tmp2;
+        float tmp12 = tmp1 - tmp2;
+
+        dct[0 * 8 + u] = tmp10 + tmp11;
+        dct[4 * 8 + u] = tmp10 - tmp11;
+
+        float z1 = (tmp12 + tmp13) * 0.707106781f;
+        dct[2 * 8 + u] = tmp13 + z1;
+        dct[6 * 8 + u] = tmp13 - z1;
+
+        tmp10 = tmp4 + tmp5;
+        tmp11 = tmp5 + tmp6;
+        tmp12 = tmp6 + tmp7;
+
+        float z5 = (tmp10 - tmp12) * 0.382683433f;
+        float z2 = 0.541196100f * tmp10 + z5;
+        float z4 = 1.306562965f * tmp12 + z5;
+        float z3 = tmp11 * 0.707106781f;
+
+        float z11 = tmp7 + z3;
+        float z13 = tmp7 - z3;
+
+        dct[5 * 8 + u] = z13 + z2;
+        dct[3 * 8 + u] = z13 - z2;
+        dct[1 * 8 + u] = z11 + z4;
+        dct[7 * 8 + u] = z11 - z4;
     }
 
+    uint8_t last_nz = 0;
     for (int k = 0; k < 64; k++) {
         uint8_t nat = pvc02v_jpeg_zz[k];
-        float scaled = dct[nat] * inv_qt[nat];
+        float scaled = dct[nat] * aan_inv_qt[nat];
         int q = (int)(scaled >= 0.0f ? (scaled + 0.5f) : (scaled - 0.5f));
         if (q > 1023) {
             q = 1023;
         } else if (q < -1023) {
             q = -1023;
         }
-        qzz[k] = q;
+        qzz[k] = (int16_t)q;
+        if (k > 0 && q != 0) {
+            last_nz = (uint8_t)k;
+        }
     }
+    return last_nz;
+}
 
-    /* DC coefficient (differential) */
+static inline void pvc02v_jpeg_emit_qblock(PVC02VJpegBitWriter *bw,
+                                           const int16_t qzz[64],
+                                           uint8_t last_nz,
+                                           const uint16_t dc_code[256],
+                                           const uint8_t dc_size[256],
+                                           const uint16_t ac_code[256],
+                                           const uint8_t ac_size[256],
+                                           int *prev_dc)
+{
     int dc = qzz[0];
     int diff = dc - *prev_dc;
     *prev_dc = dc;
@@ -398,71 +461,60 @@ static void pvc02v_jpeg_encode_block(PVC02VJpegBitWriter *bw,
         diff = -2047;
     }
     int dcat = pvc02v_jpeg_vli_cat(diff);
-    pvc02v_jbw_put_bits(bw, dc_code[dcat], dc_size[dcat]);
     if (dcat > 0) {
-        pvc02v_jbw_put_bits(bw, pvc02v_jpeg_vli_bits(diff, dcat), dcat);
-    }
-
-    /* AC coefficients (run-length encoded) */
-    int last_nz = 63;
-    while (last_nz > 0 && qzz[last_nz] == 0) {
-        last_nz--;
+        uint64_t bits = ((uint64_t)dc_code[dcat] << dcat) |
+                        (uint64_t)pvc02v_jpeg_vli_bits(diff, dcat);
+        pvc02v_jbw_put_bits(bw, bits, (int)dc_size[dcat] + dcat);
+    } else {
+        pvc02v_jbw_put_bits(bw, dc_code[0], dc_size[0]);
     }
 
     int zero_run = 0;
-    for (int k = 1; k <= last_nz; k++) {
+    for (int k = 1; k <= (int)last_nz; k++) {
         int val = qzz[k];
         if (val == 0) {
             zero_run++;
             if (zero_run == 16) {
-                /* ZRL (0xF0) */
                 pvc02v_jbw_put_bits(bw, ac_code[0xF0], ac_size[0xF0]);
                 zero_run = 0;
             }
         } else {
             int acat = pvc02v_jpeg_vli_cat(val);
             uint8_t sym = (uint8_t)((zero_run << 4) | acat);
-            pvc02v_jbw_put_bits(bw, ac_code[sym], ac_size[sym]);
-            pvc02v_jbw_put_bits(bw, pvc02v_jpeg_vli_bits(val, acat), acat);
+            uint64_t bits = ((uint64_t)ac_code[sym] << acat) |
+                            (uint64_t)pvc02v_jpeg_vli_bits(val, acat);
+            pvc02v_jbw_put_bits(bw, bits, (int)ac_size[sym] + acat);
             zero_run = 0;
         }
     }
 
     if (last_nz < 63) {
-        /* EOB (0x00) */
         pvc02v_jbw_put_bits(bw, ac_code[0x00], ac_size[0x00]);
     }
 }
 
-static inline uint32_t pvc02v_jpeg_sample_rgb(const uint32_t *xrgb,
-                                              int stride_px,
-                                              int src_w, int src_h,
-                                              int dst_w, int dst_h,
-                                              int x, int y)
+static inline uint32_t pvc02v_jpeg_sample_rgb_fast(const uint32_t *xrgb,
+                                                   int stride_px,
+                                                   int src_w, int src_h,
+                                                   int dst_w, int dst_h,
+                                                   const int *sx_tab,
+                                                   const int *sy_tab,
+                                                   int x, int y)
 {
-    if (x >= dst_w) {
-        x = dst_w - 1;
-    }
-    if (y >= dst_h) {
-        y = dst_h - 1;
-    }
     if (!xrgb || src_w <= 0 || src_h <= 0) {
-        /* Clean fallback gradient test pattern */
+        if (x >= dst_w) {
+            x = dst_w - 1;
+        }
+        if (y >= dst_h) {
+            y = dst_h - 1;
+        }
         uint32_t r = (uint32_t)((x * 255) / (dst_w > 1 ? dst_w - 1 : 1));
         uint32_t g = (uint32_t)((y * 255) / (dst_h > 1 ? dst_h - 1 : 1));
         uint32_t b = (uint32_t)(((x + y) * 200) /
                                 (dst_w + dst_h > 1 ? dst_w + dst_h : 1));
         return (r << 16) | (g << 8) | b;
     }
-    int sx = (src_w == dst_w) ? x : (int)(((int64_t)x * src_w) / dst_w);
-    int sy = (src_h == dst_h) ? y : (int)(((int64_t)y * src_h) / dst_h);
-    if (sx >= src_w) {
-        sx = src_w - 1;
-    }
-    if (sy >= src_h) {
-        sy = src_h - 1;
-    }
-    return xrgb[(size_t)sy * (size_t)stride_px + (size_t)sx];
+    return xrgb[(size_t)sy_tab[y] * (size_t)stride_px + (size_t)sx_tab[x]];
 }
 
 static inline void pvc02v_jpeg_rgb_to_ycbcr(uint32_t px,
@@ -497,6 +549,136 @@ static inline void pvc02v_jpeg_rgb_to_ycbcr(uint32_t px,
     *cr_out = cr;
 }
 
+typedef struct Pvc02vJpegEncBatchCtx {
+    const uint32_t *xrgb;
+    int stride_px;
+    int src_w;
+    int src_h;
+    int dst_w;
+    int dst_h;
+    bool yuv422;
+    int mcu_row0;
+    int mcu_cols;
+    const int *sx_tab;
+    const int *sy_tab;
+    const float *luma_aan_inv_qt;
+    const float *chroma_aan_inv_qt;
+    int16_t (*qblocks)[64];
+    uint8_t *last_nz_arr;
+} Pvc02vJpegEncBatchCtx;
+
+static void pvc02v_jpeg_enc_row_worker(size_t rel_row, void *opaque)
+{
+    const Pvc02vJpegEncBatchCtx *ctx = (const Pvc02vJpegEncBatchCtx *)opaque;
+    const int mcu_cols = ctx->mcu_cols;
+    const int mcu_row = ctx->mcu_row0 + (int)rel_row;
+
+    if (ctx->yuv422) {
+        const int my = mcu_row * 8;
+        size_t blk_base = rel_row * (size_t)mcu_cols * 4u;
+        for (int mc = 0; mc < mcu_cols; mc++) {
+            const int mx = mc * 16;
+            float y0[64], y1[64], cb[64], cr[64];
+            for (int r = 0; r < 8; r++) {
+                const int py = my + r;
+                for (int c = 0; c < 8; c++) {
+                    const int px0 = mx + c * 2;
+                    float ya, cba, cra, yb, cbb, crb;
+                    uint32_t rgb0 = pvc02v_jpeg_sample_rgb_fast(
+                        ctx->xrgb, ctx->stride_px, ctx->src_w, ctx->src_h,
+                        ctx->dst_w, ctx->dst_h, ctx->sx_tab, ctx->sy_tab,
+                        px0, py);
+                    uint32_t rgb1 = pvc02v_jpeg_sample_rgb_fast(
+                        ctx->xrgb, ctx->stride_px, ctx->src_w, ctx->src_h,
+                        ctx->dst_w, ctx->dst_h, ctx->sx_tab, ctx->sy_tab,
+                        px0 + 1, py);
+                    pvc02v_jpeg_rgb_to_ycbcr(rgb0, &ya, &cba, &cra);
+                    pvc02v_jpeg_rgb_to_ycbcr(rgb1, &yb, &cbb, &crb);
+                    if (c < 4) {
+                        y0[r * 8 + c * 2]     = ya;
+                        y0[r * 8 + c * 2 + 1] = yb;
+                    } else {
+                        y1[r * 8 + (c - 4) * 2]     = ya;
+                        y1[r * 8 + (c - 4) * 2 + 1] = yb;
+                    }
+                    cb[r * 8 + c] = 0.5f * (cba + cbb);
+                    cr[r * 8 + c] = 0.5f * (cra + crb);
+                }
+            }
+            size_t bi = blk_base + (size_t)mc * 4u;
+            ctx->last_nz_arr[bi + 0] = pvc02v_jpeg_fdct_quant_block(
+                y0, ctx->luma_aan_inv_qt, ctx->qblocks[bi + 0]);
+            ctx->last_nz_arr[bi + 1] = pvc02v_jpeg_fdct_quant_block(
+                y1, ctx->luma_aan_inv_qt, ctx->qblocks[bi + 1]);
+            ctx->last_nz_arr[bi + 2] = pvc02v_jpeg_fdct_quant_block(
+                cb, ctx->chroma_aan_inv_qt, ctx->qblocks[bi + 2]);
+            ctx->last_nz_arr[bi + 3] = pvc02v_jpeg_fdct_quant_block(
+                cr, ctx->chroma_aan_inv_qt, ctx->qblocks[bi + 3]);
+        }
+    } else {
+        const int my = mcu_row * 16;
+        size_t blk_base = rel_row * (size_t)mcu_cols * 6u;
+        for (int mc = 0; mc < mcu_cols; mc++) {
+            const int mx = mc * 16;
+            float yblk[4][64], cb[64], cr[64];
+            for (int r = 0; r < 8; r++) {
+                const int py0 = my + r * 2;
+                const int py1 = py0 + 1;
+                const int by = (r < 4) ? 0 : 2;
+                const int ry = (r & 3) * 2;
+                for (int c = 0; c < 8; c++) {
+                    const int px0 = mx + c * 2;
+                    const int px1 = px0 + 1;
+                    const int bx = (c < 4) ? 0 : 1;
+                    const int rx = (c & 3) * 2;
+                    float y00, cb00, cr00, y01, cb01, cr01;
+                    float y10, cb10, cr10, y11, cb11, cr11;
+                    pvc02v_jpeg_rgb_to_ycbcr(
+                        pvc02v_jpeg_sample_rgb_fast(
+                            ctx->xrgb, ctx->stride_px, ctx->src_w, ctx->src_h,
+                            ctx->dst_w, ctx->dst_h, ctx->sx_tab, ctx->sy_tab,
+                            px0, py0),
+                        &y00, &cb00, &cr00);
+                    pvc02v_jpeg_rgb_to_ycbcr(
+                        pvc02v_jpeg_sample_rgb_fast(
+                            ctx->xrgb, ctx->stride_px, ctx->src_w, ctx->src_h,
+                            ctx->dst_w, ctx->dst_h, ctx->sx_tab, ctx->sy_tab,
+                            px1, py0),
+                        &y01, &cb01, &cr01);
+                    pvc02v_jpeg_rgb_to_ycbcr(
+                        pvc02v_jpeg_sample_rgb_fast(
+                            ctx->xrgb, ctx->stride_px, ctx->src_w, ctx->src_h,
+                            ctx->dst_w, ctx->dst_h, ctx->sx_tab, ctx->sy_tab,
+                            px0, py1),
+                        &y10, &cb10, &cr10);
+                    pvc02v_jpeg_rgb_to_ycbcr(
+                        pvc02v_jpeg_sample_rgb_fast(
+                            ctx->xrgb, ctx->stride_px, ctx->src_w, ctx->src_h,
+                            ctx->dst_w, ctx->dst_h, ctx->sx_tab, ctx->sy_tab,
+                            px1, py1),
+                        &y11, &cb11, &cr11);
+                    float *yb = yblk[by + bx];
+                    yb[ry * 8 + rx]           = y00;
+                    yb[ry * 8 + rx + 1]       = y01;
+                    yb[(ry + 1) * 8 + rx]     = y10;
+                    yb[(ry + 1) * 8 + rx + 1] = y11;
+                    cb[r * 8 + c] = 0.25f * (cb00 + cb01 + cb10 + cb11);
+                    cr[r * 8 + c] = 0.25f * (cr00 + cr01 + cr10 + cr11);
+                }
+            }
+            size_t bi = blk_base + (size_t)mc * 6u;
+            for (int b = 0; b < 4; b++) {
+                ctx->last_nz_arr[bi + (size_t)b] = pvc02v_jpeg_fdct_quant_block(
+                    yblk[b], ctx->luma_aan_inv_qt, ctx->qblocks[bi + (size_t)b]);
+            }
+            ctx->last_nz_arr[bi + 4] = pvc02v_jpeg_fdct_quant_block(
+                cb, ctx->chroma_aan_inv_qt, ctx->qblocks[bi + 4]);
+            ctx->last_nz_arr[bi + 5] = pvc02v_jpeg_fdct_quant_block(
+                cr, ctx->chroma_aan_inv_qt, ctx->qblocks[bi + 5]);
+        }
+    }
+}
+
 /*
  * Encode an XRGB8888 (0xFFRRGGBB / 0x00RRGGBB) framebuffer into a standard
  * ISO/IEC 10918-1 Baseline DCT (SOF0) JPEG bitstream.
@@ -525,10 +707,14 @@ static size_t pvc02v_jpeg_encode_rgb_q(const uint32_t *xrgb,
     } else if (quality > 98) {
         quality = 98;
     }
+    static const float aanscales[8] = {
+        1.0f, 1.387039845f, 1.306562965f, 1.175875602f,
+        1.0f, 0.785694958f, 0.541196100f, 0.275899379f
+    };
     int scale = (quality < 50) ? (5000 / quality) : (200 - 2 * quality);
     uint8_t luma_qt_nat[64], chroma_qt_nat[64];
     uint8_t luma_qt_zz[64], chroma_qt_zz[64];
-    float luma_inv_qt[64], chroma_inv_qt[64];
+    float luma_aan_inv_qt[64], chroma_aan_inv_qt[64];
     for (int i = 0; i < 64; i++) {
         int lv = (pvc02v_jpeg_std_luma_qt[i] * scale + 50) / 100;
         int cv = (pvc02v_jpeg_std_chroma_qt[i] * scale + 50) / 100;
@@ -536,8 +722,9 @@ static size_t pvc02v_jpeg_encode_rgb_q(const uint32_t *xrgb,
         if (cv < 1) { cv = 1; } else if (cv > 255) { cv = 255; }
         luma_qt_nat[i] = (uint8_t)lv;
         chroma_qt_nat[i] = (uint8_t)cv;
-        luma_inv_qt[i] = 1.0f / (float)lv;
-        chroma_inv_qt[i] = 1.0f / (float)cv;
+        float aan_denom = aanscales[i >> 3] * aanscales[i & 7] * 8.0f;
+        luma_aan_inv_qt[i] = 1.0f / ((float)lv * aan_denom);
+        chroma_aan_inv_qt[i] = 1.0f / ((float)cv * aan_denom);
     }
     for (int k = 0; k < 64; k++) {
         uint8_t nat = pvc02v_jpeg_zz[k];
@@ -621,126 +808,125 @@ static size_t pvc02v_jpeg_encode_rgb_q(const uint32_t *xrgb,
     pvc02v_jbw_put_byte(&bw, 63); /* Se */
     pvc02v_jbw_put_byte(&bw, 0);  /* Ah/Al */
 
-    if (yuv422) {
-        /* 16x8 MCU: Y0 (left 8x8), Y1 (right 8x8), Cb (8x8), Cr (8x8) */
-        for (int my = 0; my < dst_h && !bw.overflow; my += 8) {
-            for (int mx = 0; mx < dst_w && !bw.overflow; mx += 16) {
-                float y0[64], y1[64], cb[64], cr[64];
-                for (int r = 0; r < 8; r++) {
-                    int py = my + r;
-                    for (int c = 0; c < 8; c++) {
-                        int px0 = mx + c * 2;
-                        int px1 = px0 + 1;
-                        float ya, cba, cra, yb, cbb, crb;
-                        uint32_t rgb0 = pvc02v_jpeg_sample_rgb(
-                            xrgb, stride_px, src_w, src_h, dst_w, dst_h, px0, py);
-                        uint32_t rgb1 = pvc02v_jpeg_sample_rgb(
-                            xrgb, stride_px, src_w, src_h, dst_w, dst_h, px1, py);
-                        pvc02v_jpeg_rgb_to_ycbcr(rgb0, &ya, &cba, &cra);
-                        pvc02v_jpeg_rgb_to_ycbcr(rgb1, &yb, &cbb, &crb);
-                        if (c < 4) {
-                            y0[r * 8 + c * 2]     = ya;
-                            y0[r * 8 + c * 2 + 1] = yb;
-                        } else {
-                            y1[r * 8 + (c - 4) * 2]     = ya;
-                            y1[r * 8 + (c - 4) * 2 + 1] = yb;
-                        }
-                        cb[r * 8 + c] = 0.5f * (cba + cbb);
-                        cr[r * 8 + c] = 0.5f * (cra + crb);
-                    }
-                }
-                pvc02v_jpeg_encode_block(&bw, y0, luma_inv_qt,
-                                         g_pvc02v_jpeg_tbl.dc_luma_code,
-                                         g_pvc02v_jpeg_tbl.dc_luma_size,
-                                         g_pvc02v_jpeg_tbl.ac_luma_code,
-                                         g_pvc02v_jpeg_tbl.ac_luma_size,
-                                         &prev_dc_y);
-                pvc02v_jpeg_encode_block(&bw, y1, luma_inv_qt,
-                                         g_pvc02v_jpeg_tbl.dc_luma_code,
-                                         g_pvc02v_jpeg_tbl.dc_luma_size,
-                                         g_pvc02v_jpeg_tbl.ac_luma_code,
-                                         g_pvc02v_jpeg_tbl.ac_luma_size,
-                                         &prev_dc_y);
-                pvc02v_jpeg_encode_block(&bw, cb, chroma_inv_qt,
-                                         g_pvc02v_jpeg_tbl.dc_chroma_code,
-                                         g_pvc02v_jpeg_tbl.dc_chroma_size,
-                                         g_pvc02v_jpeg_tbl.ac_chroma_code,
-                                         g_pvc02v_jpeg_tbl.ac_chroma_size,
-                                         &prev_dc_cb);
-                pvc02v_jpeg_encode_block(&bw, cr, chroma_inv_qt,
-                                         g_pvc02v_jpeg_tbl.dc_chroma_code,
-                                         g_pvc02v_jpeg_tbl.dc_chroma_size,
-                                         g_pvc02v_jpeg_tbl.ac_chroma_code,
-                                         g_pvc02v_jpeg_tbl.ac_chroma_size,
-                                         &prev_dc_cr);
+    /* Precompute X/Y source-pixel LUTs (including boundary padding for partial
+     * edge MCUs) and encode MCU rows in L2-cache-hot parallel batches. */
+    const int mcu_h = yuv422 ? 8 : 16;
+    const int mcu_cols = (dst_w + 15) / 16;
+    const int mcu_rows = (dst_h + mcu_h - 1) / mcu_h;
+    const int pad_w = mcu_cols * 16;
+    const int pad_h = mcu_rows * mcu_h;
+    const size_t blocks_per_mcu = yuv422 ? 4u : 6u;
+    const int batch_rows = MIN(mcu_rows, 32);
+
+    int *sx_tab = g_new(int, pad_w);
+    int *sy_tab = g_new(int, pad_h);
+    if (src_w > 0 && src_h > 0) {
+        for (int x = 0; x < pad_w; x++) {
+            int cx = (x >= dst_w) ? (dst_w - 1) : x;
+            int sx = (src_w == dst_w) ? cx : (int)(((int64_t)cx * src_w) / dst_w);
+            sx_tab[x] = (sx >= src_w) ? (src_w - 1) : sx;
+        }
+        for (int y = 0; y < pad_h; y++) {
+            int cy = (y >= dst_h) ? (dst_h - 1) : y;
+            int sy = (src_h == dst_h) ? cy : (int)(((int64_t)cy * src_h) / dst_h);
+            sy_tab[y] = (sy >= src_h) ? (src_h - 1) : sy;
+        }
+    }
+
+    size_t batch_blocks = (size_t)batch_rows * (size_t)mcu_cols * blocks_per_mcu;
+    int16_t (*qblocks)[64] = g_malloc(batch_blocks * sizeof(*qblocks));
+    uint8_t *last_nz_arr = g_new(uint8_t, batch_blocks);
+
+    Pvc02vJpegEncBatchCtx ectx = {
+        .xrgb = xrgb,
+        .stride_px = stride_px,
+        .src_w = src_w,
+        .src_h = src_h,
+        .dst_w = dst_w,
+        .dst_h = dst_h,
+        .yuv422 = yuv422,
+        .mcu_row0 = 0,
+        .mcu_cols = mcu_cols,
+        .sx_tab = sx_tab,
+        .sy_tab = sy_tab,
+        .luma_aan_inv_qt = luma_aan_inv_qt,
+        .chroma_aan_inv_qt = chroma_aan_inv_qt,
+        .qblocks = qblocks,
+        .last_nz_arr = last_nz_arr,
+    };
+
+    for (int row0 = 0; row0 < mcu_rows && !bw.overflow; row0 += batch_rows) {
+        int cur_rows = MIN(batch_rows, mcu_rows - row0);
+        ectx.mcu_row0 = row0;
+        if (cur_rows >= 2 && (cur_rows * mcu_cols) >= 32) {
+            pvc02v_parallel_for((size_t)cur_rows,
+                                pvc02v_jpeg_enc_row_worker, &ectx);
+        } else {
+            for (int r = 0; r < cur_rows; r++) {
+                pvc02v_jpeg_enc_row_worker((size_t)r, &ectx);
             }
         }
-    } else {
-        /* 16x16 MCU (YUV 4:2:0): Y0, Y1, Y2, Y3, Cb, Cr */
-        for (int my = 0; my < dst_h && !bw.overflow; my += 16) {
-            for (int mx = 0; mx < dst_w && !bw.overflow; mx += 16) {
-                float yblk[4][64], cb[64], cr[64];
-                for (int r = 0; r < 8; r++) {
-                    int py0 = my + r * 2;
-                    int py1 = py0 + 1;
-                    int by = (r < 4) ? 0 : 2;
-                    int ry = (r & 3) * 2;
-                    for (int c = 0; c < 8; c++) {
-                        int px0 = mx + c * 2;
-                        int px1 = px0 + 1;
-                        int bx = (c < 4) ? 0 : 1;
-                        int rx = (c & 3) * 2;
-                        float y00, cb00, cr00, y01, cb01, cr01;
-                        float y10, cb10, cr10, y11, cb11, cr11;
-                        pvc02v_jpeg_rgb_to_ycbcr(
-                            pvc02v_jpeg_sample_rgb(xrgb, stride_px, src_w, src_h,
-                                                   dst_w, dst_h, px0, py0),
-                            &y00, &cb00, &cr00);
-                        pvc02v_jpeg_rgb_to_ycbcr(
-                            pvc02v_jpeg_sample_rgb(xrgb, stride_px, src_w, src_h,
-                                                   dst_w, dst_h, px1, py0),
-                            &y01, &cb01, &cr01);
-                        pvc02v_jpeg_rgb_to_ycbcr(
-                            pvc02v_jpeg_sample_rgb(xrgb, stride_px, src_w, src_h,
-                                                   dst_w, dst_h, px0, py1),
-                            &y10, &cb10, &cr10);
-                        pvc02v_jpeg_rgb_to_ycbcr(
-                            pvc02v_jpeg_sample_rgb(xrgb, stride_px, src_w, src_h,
-                                                   dst_w, dst_h, px1, py1),
-                            &y11, &cb11, &cr11);
-                        float *yb = yblk[by + bx];
-                        yb[ry * 8 + rx]           = y00;
-                        yb[ry * 8 + rx + 1]       = y01;
-                        yb[(ry + 1) * 8 + rx]     = y10;
-                        yb[(ry + 1) * 8 + rx + 1] = y11;
-                        cb[r * 8 + c] = 0.25f * (cb00 + cb01 + cb10 + cb11);
-                        cr[r * 8 + c] = 0.25f * (cr00 + cr01 + cr10 + cr11);
-                    }
+
+        size_t cur_mcus = (size_t)cur_rows * (size_t)mcu_cols;
+        if (yuv422) {
+            for (size_t m = 0; m < cur_mcus && !bw.overflow; m++) {
+                size_t bi = m * 4u;
+                pvc02v_jpeg_emit_qblock(&bw, qblocks[bi + 0], last_nz_arr[bi + 0],
+                                        g_pvc02v_jpeg_tbl.dc_luma_code,
+                                        g_pvc02v_jpeg_tbl.dc_luma_size,
+                                        g_pvc02v_jpeg_tbl.ac_luma_code,
+                                        g_pvc02v_jpeg_tbl.ac_luma_size,
+                                        &prev_dc_y);
+                pvc02v_jpeg_emit_qblock(&bw, qblocks[bi + 1], last_nz_arr[bi + 1],
+                                        g_pvc02v_jpeg_tbl.dc_luma_code,
+                                        g_pvc02v_jpeg_tbl.dc_luma_size,
+                                        g_pvc02v_jpeg_tbl.ac_luma_code,
+                                        g_pvc02v_jpeg_tbl.ac_luma_size,
+                                        &prev_dc_y);
+                pvc02v_jpeg_emit_qblock(&bw, qblocks[bi + 2], last_nz_arr[bi + 2],
+                                        g_pvc02v_jpeg_tbl.dc_chroma_code,
+                                        g_pvc02v_jpeg_tbl.dc_chroma_size,
+                                        g_pvc02v_jpeg_tbl.ac_chroma_code,
+                                        g_pvc02v_jpeg_tbl.ac_chroma_size,
+                                        &prev_dc_cb);
+                pvc02v_jpeg_emit_qblock(&bw, qblocks[bi + 3], last_nz_arr[bi + 3],
+                                        g_pvc02v_jpeg_tbl.dc_chroma_code,
+                                        g_pvc02v_jpeg_tbl.dc_chroma_size,
+                                        g_pvc02v_jpeg_tbl.ac_chroma_code,
+                                        g_pvc02v_jpeg_tbl.ac_chroma_size,
+                                        &prev_dc_cr);
+            }
+        } else {
+            for (size_t m = 0; m < cur_mcus && !bw.overflow; m++) {
+                size_t bi = m * 6u;
+                for (size_t b = 0; b < 4u; b++) {
+                    pvc02v_jpeg_emit_qblock(&bw, qblocks[bi + b], last_nz_arr[bi + b],
+                                            g_pvc02v_jpeg_tbl.dc_luma_code,
+                                            g_pvc02v_jpeg_tbl.dc_luma_size,
+                                            g_pvc02v_jpeg_tbl.ac_luma_code,
+                                            g_pvc02v_jpeg_tbl.ac_luma_size,
+                                            &prev_dc_y);
                 }
-                for (int b = 0; b < 4; b++) {
-                    pvc02v_jpeg_encode_block(&bw, yblk[b],
-                                             luma_inv_qt,
-                                             g_pvc02v_jpeg_tbl.dc_luma_code,
-                                             g_pvc02v_jpeg_tbl.dc_luma_size,
-                                             g_pvc02v_jpeg_tbl.ac_luma_code,
-                                             g_pvc02v_jpeg_tbl.ac_luma_size,
-                                             &prev_dc_y);
-                }
-                pvc02v_jpeg_encode_block(&bw, cb, chroma_inv_qt,
-                                         g_pvc02v_jpeg_tbl.dc_chroma_code,
-                                         g_pvc02v_jpeg_tbl.dc_chroma_size,
-                                         g_pvc02v_jpeg_tbl.ac_chroma_code,
-                                         g_pvc02v_jpeg_tbl.ac_chroma_size,
-                                         &prev_dc_cb);
-                pvc02v_jpeg_encode_block(&bw, cr, chroma_inv_qt,
-                                         g_pvc02v_jpeg_tbl.dc_chroma_code,
-                                         g_pvc02v_jpeg_tbl.dc_chroma_size,
-                                         g_pvc02v_jpeg_tbl.ac_chroma_code,
-                                         g_pvc02v_jpeg_tbl.ac_chroma_size,
-                                         &prev_dc_cr);
+                pvc02v_jpeg_emit_qblock(&bw, qblocks[bi + 4], last_nz_arr[bi + 4],
+                                        g_pvc02v_jpeg_tbl.dc_chroma_code,
+                                        g_pvc02v_jpeg_tbl.dc_chroma_size,
+                                        g_pvc02v_jpeg_tbl.ac_chroma_code,
+                                        g_pvc02v_jpeg_tbl.ac_chroma_size,
+                                        &prev_dc_cb);
+                pvc02v_jpeg_emit_qblock(&bw, qblocks[bi + 5], last_nz_arr[bi + 5],
+                                        g_pvc02v_jpeg_tbl.dc_chroma_code,
+                                        g_pvc02v_jpeg_tbl.dc_chroma_size,
+                                        g_pvc02v_jpeg_tbl.ac_chroma_code,
+                                        g_pvc02v_jpeg_tbl.ac_chroma_size,
+                                        &prev_dc_cr);
             }
         }
     }
+
+    g_free(last_nz_arr);
+    g_free(qblocks);
+    g_free(sy_tab);
+    g_free(sx_tab);
 
     pvc02v_jbw_flush_bits(&bw);
 
@@ -1037,6 +1223,7 @@ static void pvc02v_codec_stream_encode_kick(PVC02VState *s, int ch)
         int base_q = is_std ? 86 : 96;
 
         if (s->raw_loaded) {
+            s->nd_shot_seq++;
             uint32_t *still_rgb = g_malloc((size_t)dst_w * (size_t)dst_h * 4u);
             if (pvc02v_raw_isp_render_still(s, dst_w, dst_h, still_rgb)) {
                 enc_len = pvc02v_jpeg_encode_rgb_q(still_rgb, dst_w,

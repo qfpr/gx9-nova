@@ -35,7 +35,8 @@
 #include "i18n.h"
 #include "hud.h"
 #include "lut3d.h"
-#include "lut3d.h"
+#include "wifi_guard_shared.h"
+#include "wifi_guard_blob.h"
 
 void pages_init(void);
 void pages_lang_names(void);
@@ -82,9 +83,12 @@ const nova_header_t g_nova_header = {
 #define GX9_ZEBRA_MODE      (*(volatile uint32_t *)0x05EC419Cu)
 #define GX9_KEY_FN          0x00004000u   /* ch4 slot3 ('F' key) */
 
-/* Shared RAM Mailboxes with QEMU host (vcam/pvc02v_raw_isp.inc & pvc02v_input_ext.inc) */
-#define NOVA_ISP_MBOX_PA    0x11510000u
-#define NOVA_ISP_MAGIC      0x54554C4Eu   /* "NLUT" */
+/* Shared RAM Mailboxes with QEMU host (vcam/pvc02v_raw_isp.inc & pvc02v_input_ext.inc).
+ * On real GX9 silicon (where 0x11518000 != "NTCH"), 0x01510000..0x030FFFFF belongs to
+ * running Core-3 Linux daemons; redirect both mailboxes to local .bss so real hardware
+ * performs ZERO writes to 0x11510000..0x11518060 while QEMU remains 100% identical! */
+#define NOVA_QEMU_ISP_MBOX_PA 0x11510000u
+#define NOVA_ISP_MAGIC        0x54554C4Eu   /* "NLUT" */
 
 typedef struct {
     uint32_t magic;
@@ -116,8 +120,8 @@ typedef struct {
     uint8_t  pad4[2];
 } nova_isp_mbox_t;
 
-#define NOVA_IO_MBOX_PA     0x11518000u
-#define NOVA_IO_MAGIC       0x4843544Eu   /* "NTCH" */
+#define NOVA_QEMU_IO_MBOX_PA  0x11518000u
+#define NOVA_IO_MAGIC         0x4843544Eu   /* "NTCH" */
 
 typedef struct {
     uint32_t magic;
@@ -136,7 +140,25 @@ typedef struct {
     uint8_t  night_luma;      /* 0 = R channel, 1 = luminance-mapped red */
     uint8_t  pad1[2];
     uint32_t shutter_count;   /* live shutter count maintained by QEMU host */
+    uint32_t dbg_slots[24];   /* covers +40u..+132u debug telemetry slots safely in .bss */
 } nova_io_mbox_t;
+
+static volatile nova_isp_mbox_t g_hw_isp_mbox __attribute__((aligned(16)));
+static volatile nova_io_mbox_t  g_hw_io_mbox  __attribute__((aligned(16)));
+static uint8_t                  g_qemu_host_mode = 2u; /* 2=unprobed, 1=QEMU, 0=real GX9 HW */
+
+static inline uint8_t gx9_is_qemu_host(void)
+{
+    uint8_t m = g_qemu_host_mode;
+    if (__builtin_expect(m == 2u, 0)) {
+        m = (*(volatile const uint32_t *)NOVA_QEMU_IO_MBOX_PA == NOVA_IO_MAGIC) ? 1u : 0u;
+        g_qemu_host_mode = m;
+    }
+    return m;
+}
+
+#define NOVA_ISP_MBOX_PA (gx9_is_qemu_host() ? (uintptr_t)NOVA_QEMU_ISP_MBOX_PA : (uintptr_t)&g_hw_isp_mbox)
+#define NOVA_IO_MBOX_PA  (gx9_is_qemu_host() ? (uintptr_t)NOVA_QEMU_IO_MBOX_PA  : (uintptr_t)&g_hw_io_mbox)
 
 /* Native GX9 V1.5 program.bin SD file I/O functions (Thumb bit0=1) */
 typedef int (*fs_parse_path_fn)(const char *path, uint32_t *drive_id,
@@ -287,8 +309,8 @@ void *p_memset(void *d, int c, u32 n) { return memset(d, c, n); }
 static uint32_t g_now_ms = 1000u;
 u32 p_ticks(void) { return g_now_ms; }
 
-/* Bump/reset allocator in 0x0E200000..0x0E3FFFFF (2 MiB cached DDR) for p_lease() */
-#define LEASE_BASE 0x00A00000u
+/* Bump/reset allocator in 0x0AD00000..0x0AEFFFFF (2 MiB cached High DDR, 100% outside Core-3!) */
+#define LEASE_BASE 0x0AD00000u
 #define LEASE_SIZE 0x00200000u
 static uint32_t g_lease_off = 0;
 static int g_lease_cnt = 0;
@@ -373,11 +395,11 @@ int p_file_remove(const char *path)
     return 0;
 }
 
-/* In-RAM cached NOVAZH.BIN @ 0x0E400000 (2 MiB) & NOVALUTS.BIN @ 0x0EF00000 (512 KiB) */
-#define NOVAZH_RAM_BASE     0x00C00000u
+/* In-RAM cached NOVAZH.BIN @ 0x0AF00000 (2 MiB) & NOVALUTS.BIN @ 0x0AC80000 (320 KiB), 100% outside Core-3! */
+#define NOVAZH_RAM_BASE     0x0AF00000u
 #define NOVAZH_MAX_SIZE     0x00200000u
-#define NOVALUTS_RAM_BASE   0x01700000u
-#define NOVALUTS_MAX_SIZE   0x00080000u
+#define NOVALUTS_RAM_BASE   0x0AC80000u
+#define NOVALUTS_MAX_SIZE   0x00050000u
 
 static uint32_t g_zh_size = 0, g_zh_pos = 0;
 static int g_zh_open = 0;
@@ -461,8 +483,8 @@ int cn_io_read(void *dst, u32 n)
 void cn_io_close(void) { g_zh_open = 0; }
 
 /* Stream I/O for NOVALUTS.BIN, NOVAZH.BIN, and arbitrary SD files (.GX3 / .CUB up to 65^3!) */
-#define GEN_STRM_RAM_BASE   0x01780000u
-#define GEN_STRM_CHUNK_MAX  0x00010000u   /* 64 KiB uncached DMA staging window */
+#define GEN_STRM_RAM_BASE   0x0ACF0000u
+#define GEN_STRM_CHUNK_MAX  0x00010000u   /* 64 KiB uncached DMA staging window (0x1ACF0000) */
 static uint32_t g_sd_fd = 0;
 static uint8_t  g_sd_open = 0;
 static char     g_sd_path[64];
@@ -779,6 +801,12 @@ void p_code_patch(u32 a, const u8 *b, u32 n)
     /* Ironclad safety guard: ONLY allow verified GX9 V1.5 program/veneer RAM (0x03E80000..0x04770000).
      * Blocks any unported GX80 V1.2 hardcoded address (e.g. Hidden Video Quality 0x00209FA0) from faulting! */
     if (a < 0x03E80000u || a + n > 0x04770000u) return;
+    if (a < 0x04760000u && n > 0u && n <= 8u) {
+        volatile wfgd_ctrl_t *wg = (volatile wfgd_ctrl_t *)WFGD_BASE_ADDR;
+        if (wg->magic == WFGD_MAGIC && wg->record_patch_fn != 0u) {
+            ((void (*)(uint32_t, uint32_t))(wg->record_patch_fn | 1u))(a, n);
+        }
+    }
     if (n == 4u && (a & 3u) == 0u) {
         uint32_t w = (uint32_t)b[0] | ((uint32_t)b[1] << 8) |
                      ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24);
@@ -2123,12 +2151,14 @@ int  g9cs_delete(int slot)
 
 int nm_language(void) { return 6; } /* Simplified Chinese for NOVA i18n */
 
-/* ---- Dedicated double-buffered OSD pages + closed-menu transparent HUD plane ---- */
-#define NOVA_FB0_PA         0x10E00000u
-#define NOVA_FB1_PA         0x11184000u
-#define NOVA_HUD_PA         0x11520000u   /* 864 * 480 * 4 = 1.58 MiB transparent overlay */
-#define HUD_CACHED_0        0x01520000u   /* uncached PA 0x11520000 (NOVA_HUD_PA) */
-#define HUD_CACHED_1        0x01184000u   /* uncached PA 0x11184000 (NOVA_FB1_PA, idle when !menu_is_open()) */
+/* ---- Dedicated double-buffered OSD pages + closed-menu transparent HUD plane ----
+ * Placed in verified zero-reference High DDR 0x0B100000..0x0BB5FFFF (Uncached 0x1B100000..0x1BB5FFFF),
+ * 100% outside Core-3 Linux (0x00120000..0x03DFFFFF) and below Pool 1 (0x0BC00000)! */
+#define NOVA_FB0_PA         0x1B440000u
+#define NOVA_FB1_PA         0x1B7D0000u
+#define NOVA_HUD_PA         0x1B100000u   /* 864 * 480 * 4 = 1.58 MiB transparent overlay */
+#define HUD_CACHED_0        0x0B100000u   /* uncached PA 0x1B100000 (NOVA_HUD_PA) */
+#define HUD_CACHED_1        0x0B2A0000u   /* uncached PA 0x1B2A0000 (100% isolated from NOVA_FB0/FB1!) */
 
 typedef struct {
     uint32_t cached_base;
@@ -3965,7 +3995,7 @@ static void render_and_flip(void)
 
     /* Single full-frame pass into cached alias 0x0ED20000 (L1+L2 cached!)
      * instead of uncached 0x1ED20000 -> ~30-50x faster on real GX9 Cortex-A7! */
-    u32 *full = (u32 *)0x01520000u;
+    u32 *full = (u32 *)HUD_CACHED_0;
     g_band(full, 0, SCR_H);
     menu_draw();
 
@@ -3996,8 +4026,201 @@ static void render_and_flip(void)
 
 /* ---- NOVA Entry Points ---- */
 
+extern void gx9_usb_route_wifi_suspend(void);
+
+static void gx9_encode_direct_bl(uint32_t callsite, uint32_t target_fn, uint8_t out[4])
+{
+    int32_t off = (int32_t)(target_fn & ~1u) - (int32_t)(callsite + 4u);
+    uint32_t s  = ((uint32_t)off >> 24) & 1u;
+    uint32_t i1 = ((uint32_t)off >> 23) & 1u;
+    uint32_t i2 = ((uint32_t)off >> 22) & 1u;
+    uint16_t h1 = (uint16_t)(0xf000u | (s << 10) | (((uint32_t)off >> 12) & 0x3ffu));
+    uint16_t h2 = (uint16_t)(0xd000u | (((~(i1 ^ s)) & 1u) << 13) |
+                             (((~(i2 ^ s)) & 1u) << 11) | (((uint32_t)off >> 1) & 0x7ffu));
+    out[0] = (uint8_t)h1; out[1] = (uint8_t)(h1 >> 8);
+    out[2] = (uint8_t)h2; out[3] = (uint8_t)(h2 >> 8);
+}
+
+static int gx9_decode_direct_bl(uint32_t callsite, uint32_t *target_out)
+{
+    const volatile uint16_t *p = (const volatile uint16_t *)(uintptr_t)callsite;
+    uint16_t h1 = p[0], h2 = p[1];
+    if ((h1 & 0xf800u) != 0xf000u || (h2 & 0xd000u) != 0xd000u) return 0;
+    uint32_t s  = (h1 >> 10) & 1u;
+    uint32_t j1 = (h2 >> 13) & 1u;
+    uint32_t j2 = (h2 >> 11) & 1u;
+    uint32_t i1 = (~(j1 ^ s)) & 1u;
+    uint32_t i2 = (~(j2 ^ s)) & 1u;
+    uint32_t u  = (s << 24) | (i1 << 23) | (i2 << 22) |
+                  (((uint32_t)(h1 & 0x3ffu)) << 12) | (((uint32_t)(h2 & 0x7ffu)) << 1);
+    int32_t disp = s ? (int32_t)(u | 0xfe000000u) : (int32_t)u;
+    *target_out = (uint32_t)((int32_t)(callsite + 4u) + disp);
+    return 1;
+}
+
+static void gx9_hook_direct_bl(uint32_t callsite, uint32_t target_fn, uint16_t exp_h1, uint16_t exp_h2)
+{
+    const volatile uint16_t *p = (const volatile uint16_t *)(uintptr_t)callsite;
+    if (p[0] != exp_h1 || p[1] != exp_h2) return;
+    uint8_t bbuf[4];
+    gx9_encode_direct_bl(callsite, target_fn, bbuf);
+    p_code_patch(callsite, bbuf, 4u);
+}
+
+static void gx9_wifi_prepare_suspend(void)
+{
+    /* Pure lock-free RAM cleanup (< 32 B stack, ZERO RTOS / SD filesystem calls!) */
+    volatile nova_io_mbox_t *io = (volatile nova_io_mbox_t *)NOVA_IO_MBOX_PA;
+    if ((g_night_on || g_vlog_mtx_on
+#ifdef GX9_ND_TEST
+         || g_nd_mtx_on
+#endif
+        ) && g_night_have_orig) {
+        g_night_on = 0u;
+        g_vlog_mtx_on = 0u;
+#ifdef GX9_ND_TEST
+        g_nd_mtx_on = 0u;
+#endif
+        gx9_mtx_write_table(1);
+        gx9_night_sat_update();
+    }
+    g9_afscope_remove();
+    gx9_usb_route_wifi_suspend();
+    g_float_open = 0u;
+    g_hud_active_slot = 0u;
+    io->nova_hud_pa = 0u;
+    io->nova_osd_pa = 0u;
+    io->nova_owns_touch = 0u;
+    io->night_mode = 0u;
+    publish_isp_mbox(0);
+}
+
+static uint32_t gx9_redirect_stub_ncrs_range(uint32_t base, uint32_t end)
+{
+    uint32_t patched = 0u;
+    for (uint32_t p = base; p + 12u <= end; p += 2u) {
+        volatile uint16_t *hw = (volatile uint16_t *)(uintptr_t)p;
+        /* Match movw rX, #0x7fe0 (0xF647, 0x70E0 | (rd << 8)) */
+        if (hw[0] == 0xF647u && (hw[1] & 0xF0FFu) == 0x70E0u) {
+            uint16_t rd_bits = hw[1] & 0x0F00u;
+            for (uint32_t q = 2u; q <= 5u && (p + q * 2u + 4u) <= end; q++) {
+                /* Match paired movt rX, #0x1151 (0xF2C1, 0x1051 | (rd << 8)) or already-patched #0x1476 */
+                if (hw[q] == 0xF2C1u && hw[q + 1u] == (uint16_t)(0x1051u | rd_bits)) {
+                    hw[0]      = 0xF641u;                        /* movw rX, #0x1ff0 */
+                    hw[1]      = (uint16_t)(0x70F0u | rd_bits);
+                    hw[q]      = 0xF2C1u;                        /* movt rX, #0x1476 */
+                    hw[q + 1u] = (uint16_t)(0x4076u | rd_bits);
+                    uint32_t c0 = p & ~31u;
+                    uint32_t c1 = (p + q * 2u + 4u + 31u) & ~31u;
+                    for (uint32_t ca = c0; ca < c1; ca += 32u) {
+                        __asm__ volatile ("mcr p15, 0, %0, c7, c11, 1" :: "r"(ca) : "memory"); /* DCCMVAU */
+                    }
+                    patched++;
+                    break;
+                }
+            }
+        }
+    }
+    return patched;
+}
+
+static uint32_t gx9_redirect_stub_ncrs(void)
+{
+    /* Ensure 0x04761FE0..0x04761FFF carries zero dirty cache lines before uncached 0x14761FF0 use */
+    uint32_t tail_cl = 0x04761FE0u;
+    __asm__ volatile ("mcr p15, 0, %0, c7, c14, 1" :: "r"(tail_cl) : "memory"); /* DCCIMVAC */
+    __asm__ volatile ("dsb sy" ::: "memory");
+
+    /* Evacuate cold-boot "NCRS"/"NGX9" out of Core-3's 0x11517FE0 into 0x14761FF0 immediately */
+    volatile uint32_t *old_ncrs  = (volatile uint32_t *)0x11517FE0u;
+    volatile uint32_t *safe_ncrs = (volatile uint32_t *)WFGD_NCRS_SAFE_PA;
+    if (old_ncrs[0] == 0x4E435253u && old_ncrs[1] == 0x3958474Eu) {
+        safe_ncrs[0] = 0x4E435253u;
+        safe_ncrs[1] = 0x3958474Eu;
+        old_ncrs[0]  = 0u;
+        old_ncrs[1]  = 0u;
+        __asm__ volatile ("dsb sy" ::: "memory");
+    }
+
+    uint32_t n = 0u;
+    n += gx9_redirect_stub_ncrs_range(0x04762000u, 0x047623D8u);
+    n += gx9_redirect_stub_ncrs_range(0x04760000u, 0x047601F0u);
+    if (n > 0u) {
+        __asm__ volatile ("dsb ish" ::: "memory");
+        __asm__ volatile ("mcr p15, 0, %0, c7, c1, 0" :: "r"(0u) : "memory"); /* ICIALLUIS */
+        __asm__ volatile ("mcr p15, 0, %0, c7, c5, 0" :: "r"(0u) : "memory"); /* ICIALLU */
+        __asm__ volatile ("mcr p15, 0, %0, c7, c1, 6" :: "r"(0u) : "memory"); /* BPIALLIS */
+        __asm__ volatile ("mcr p15, 0, %0, c7, c5, 6" :: "r"(0u) : "memory"); /* BPIALL */
+        __asm__ volatile ("dsb sy\n\tisb" ::: "memory");
+    }
+    return n;
+}
+
+static int gx9_wifi_guard_install(void)
+{
+    volatile wfgd_ctrl_t *wg = (volatile wfgd_ctrl_t *)WFGD_BASE_ADDR;
+    int was_resuming = 0;
+    uint32_t ncrs_patched = gx9_redirect_stub_ncrs();
+
+    if (wg->magic != WFGD_MAGIC || wg->version != WFGD_VERSION) {
+        int had_wfgd = (wg->magic == WFGD_MAGIC) ? 1 : 0;
+        uint32_t orig_tgt = 0u;
+        if (had_wfgd) {
+            was_resuming = (wg->is_resuming != 0u) ? 1 : 0;
+            orig_tgt = wg->orig_key_target;
+        } else {
+            if (!gx9_decode_direct_bl(0x041B5C12u, &orig_tgt)) return 0;
+        }
+        if (orig_tgt < 0x04760000u || orig_tgt >= 0x04763000u) return 0;
+        if (orig_tgt >= WFGD_BASE_ADDR && orig_tgt < 0x04762000u) return 0;
+        if (sizeof(g_wifi_guard_blob) > (WFGD_END_LIMIT - WFGD_BASE_ADDR)) return 0;
+
+        memcpy((void *)WFGD_BASE_ADDR, g_wifi_guard_blob, sizeof(g_wifi_guard_blob));
+        wg->orig_key_target   = orig_tgt | 1u;
+        wg->nova_prepare_fn   = ((uint32_t)(uintptr_t)gx9_wifi_prepare_suspend) | 1u;
+        wg->stub_ncrs_patched = ncrs_patched;
+
+        for (uint32_t p = WFGD_BASE_ADDR & ~31u; p < WFGD_BASE_ADDR + sizeof(g_wifi_guard_blob); p += 32u) {
+            __asm__ volatile ("mcr p15, 0, %0, c7, c11, 1" :: "r"(p) : "memory"); /* DCCMVAU */
+        }
+        __asm__ volatile ("dsb ish" ::: "memory");
+        __asm__ volatile ("mcr p15, 0, %0, c7, c1, 0" :: "r"(0u) : "memory"); /* ICIALLUIS */
+        __asm__ volatile ("mcr p15, 0, %0, c7, c5, 0" :: "r"(0u) : "memory"); /* ICIALLU */
+        __asm__ volatile ("mcr p15, 0, %0, c7, c1, 6" :: "r"(0u) : "memory"); /* BPIALLIS */
+        __asm__ volatile ("mcr p15, 0, %0, c7, c5, 6" :: "r"(0u) : "memory"); /* BPIALL */
+        __asm__ volatile ("dsb sy\n\tisb" ::: "memory");
+
+        uint8_t key_bl[4];
+        gx9_encode_direct_bl(0x041B5C12u, wg->key_super_fn, key_bl);
+        p_code_patch(0x041B5C12u, key_bl, 4u);
+    } else {
+        was_resuming = (wg->is_resuming != 0u) ? 1 : 0;
+        wg->is_resuming   = 0u;
+        wg->patch_cnt     = 0u;
+        wg->suspended     = 0u;
+        wg->seen_busy     = 0u;
+        wg->wait_ticks    = 0u;
+        wg->c3_wait_ticks = 0u;
+        wg->idle_ticks    = 0u;
+        if (ncrs_patched > 0u) wg->stub_ncrs_patched += ncrs_patched;
+        wg->nova_prepare_fn = ((uint32_t)(uintptr_t)gx9_wifi_prepare_suspend) | 1u;
+        __asm__ volatile ("dsb ish" ::: "memory");
+    }
+
+    /* Hook single Wi-Fi driver open (0x0417A8CC -> 0x0412D264 -> WifiDrv_Start),
+     * ALL 3 NetMW Wi-Fi init callers (-> 0x0412F96E), and single Core-3 Linux loader (-> 0x0420045C) */
+    gx9_hook_direct_bl(0x0417A8CCu, wg->drv_open_hook_fn,   0xf7b2u, 0xfccau);
+    gx9_hook_direct_bl(0x0417AB1Au, wg->net_init_hook_fn,   0xf7b4u, 0xff28u);
+    gx9_hook_direct_bl(0x0417D44Au, wg->net_init_hook_fn,   0xf7b2u, 0xfa90u);
+    gx9_hook_direct_bl(0x0417D50Cu, wg->net_init_hook_fn,   0xf7b2u, 0xfa2fu);
+    gx9_hook_direct_bl(0x04200500u, wg->core3_boot_hook_fn, 0xf7ffu, 0xffacu);
+    return was_resuming;
+}
+
 void nova_init(void)
 {
+    g_qemu_host_mode = (*(volatile const uint32_t *)NOVA_QEMU_IO_MBOX_PA == NOVA_IO_MAGIC) ? 1u : 0u;
+    int was_resuming = gx9_wifi_guard_install();
     g_now_ms = 1000u;
     g_saved_osd_ptr = GX9_OSD_FRONT_PTR;
     g_fb_idx = 0;
@@ -4027,10 +4250,12 @@ void nova_init(void)
     else gx9_boot_apply();
 
     /* Open NOVA Home screen immediately on boot and flip OSD! */
-    menu_open();
-    g_was_open = 1;
-    g_need_redraw = 1;
-    render_and_flip();
+    if (!was_resuming) {
+        menu_open();
+        g_was_open = 1;
+        g_need_redraw = 1;
+        render_and_flip();
+    }
 }
 
 void nova_tick(uint32_t *key_status)

@@ -60,6 +60,7 @@ for arg in "${ARGS[@]}"; do
 done
 
 exec "$Q" -M pvc02v -smp 4 -cpu cortex-a7 -m 1024 \
+  -accel tcg,thread=multi,tb-size=512 \
   "${SD_ARGS[@]}" \
   -device "loader,file=$D/loader1_patched.bin,addr=0x0" \
   -device "loader,file=$D/loader2.bin,addr=0x60000000" \

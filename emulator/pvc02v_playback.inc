@@ -223,64 +223,135 @@ static int pvc02v_jpeg_decode_huff(PVC02VJpegBits *b, const PVC02VJpegHuff *h)
     return -1;
 }
 
-/* Separable 8x8 IDCT using precomputed cosine basis. */
-static float pvc02v_idct_cos[8][8];
-static bool pvc02v_idct_cos_ready;
-
 static void pvc02v_idct_init_table(void)
 {
-    if (pvc02v_idct_cos_ready) {
-        return;
-    }
-    const double pi = 3.14159265358979323846;
-    const double inv_sqrt2 = 0.70710678118654752440;
-    for (int u = 0; u < 8; u++) {
-        double cu = (u == 0) ? inv_sqrt2 : 1.0;
-        for (int x = 0; x < 8; x++) {
-            pvc02v_idct_cos[u][x] =
-                (float)(0.5 * cu * cos(((2.0 * x + 1.0) * u * pi) / 16.0));
-        }
-    }
-    pvc02v_idct_cos_ready = true;
 }
 
+/*
+ * Fast 32/64-bit fixed-point Loeffler-Ligtenberg-Moschytz (IJG jidctint)
+ * 8x8 IDCT. Zero float ops, zero lrintf(), exact 13-bit cosine precision.
+ */
 static void pvc02v_jpeg_idct8x8(const int32_t in[64], uint8_t out[64])
 {
-    float tmp[64];
+    int32_t ws[64];
 
-    /* 1D IDCT along rows */
+    /* Pass 1: 1D IDCT across rows (output scaled by 2*sqrt(2)*2^2 = 8*sqrt(2)) */
     for (int y = 0; y < 8; y++) {
         const int32_t *row = in + y * 8;
-        float *trow = tmp + y * 8;
-        /* Fast path for DC-only row */
-        if (row[1] == 0 && row[2] == 0 && row[3] == 0 &&
-            row[4] == 0 && row[5] == 0 && row[6] == 0 && row[7] == 0) {
-            float dc = (float)row[0] * pvc02v_idct_cos[0][0];
-            for (int x = 0; x < 8; x++) {
-                trow[x] = dc;
-            }
+        int32_t *wrow = ws + y * 8;
+
+        if ((row[1] | row[2] | row[3] | row[4] |
+             row[5] | row[6] | row[7]) == 0) {
+            int32_t dcval = row[0] << 2;
+            wrow[0] = dcval; wrow[1] = dcval; wrow[2] = dcval; wrow[3] = dcval;
+            wrow[4] = dcval; wrow[5] = dcval; wrow[6] = dcval; wrow[7] = dcval;
             continue;
         }
-        for (int x = 0; x < 8; x++) {
-            float sum = 0.0f;
-            for (int u = 0; u < 8; u++) {
-                if (row[u] != 0) {
-                    sum += (float)row[u] * pvc02v_idct_cos[u][x];
-                }
-            }
-            trow[x] = sum;
-        }
+
+        int64_t z2 = row[2];
+        int64_t z3 = row[6];
+        int64_t z1 = (z2 + z3) * 4433;
+        int64_t tmp2 = z1 - z3 * 15137;
+        int64_t tmp3 = z1 + z2 * 6270;
+        int64_t tmp0 = ((int64_t)row[0] + (int64_t)row[4]) << 13;
+        int64_t tmp1 = ((int64_t)row[0] - (int64_t)row[4]) << 13;
+        int64_t tmp10 = tmp0 + tmp3;
+        int64_t tmp13 = tmp0 - tmp3;
+        int64_t tmp11 = tmp1 + tmp2;
+        int64_t tmp12 = tmp1 - tmp2;
+
+        tmp0 = row[7];
+        tmp1 = row[5];
+        tmp2 = row[3];
+        tmp3 = row[1];
+        z1 = tmp0 + tmp3;
+        z2 = tmp1 + tmp2;
+        z3 = tmp0 + tmp2;
+        int64_t z4 = tmp1 + tmp3;
+        int64_t z5 = (z3 + z4) * 9633;
+
+        tmp0 *= 2446;
+        tmp1 *= 16819;
+        tmp2 *= 25172;
+        tmp3 *= 12299;
+        z1 *= -7373;
+        z2 *= -20995;
+        z3 = z3 * -16069 + z5;
+        z4 = z4 * -3196 + z5;
+
+        tmp0 += z1 + z3;
+        tmp1 += z2 + z4;
+        tmp2 += z2 + z3;
+        tmp3 += z1 + z4;
+
+        wrow[0] = (int32_t)((tmp10 + tmp3 + 1024) >> 11);
+        wrow[7] = (int32_t)((tmp10 - tmp3 + 1024) >> 11);
+        wrow[1] = (int32_t)((tmp11 + tmp2 + 1024) >> 11);
+        wrow[6] = (int32_t)((tmp11 - tmp2 + 1024) >> 11);
+        wrow[2] = (int32_t)((tmp12 + tmp1 + 1024) >> 11);
+        wrow[5] = (int32_t)((tmp12 - tmp1 + 1024) >> 11);
+        wrow[3] = (int32_t)((tmp13 + tmp0 + 1024) >> 11);
+        wrow[4] = (int32_t)((tmp13 - tmp0 + 1024) >> 11);
     }
 
-    /* 1D IDCT along columns + level shift (+128) */
+    /* Pass 2: 1D IDCT down columns, descale by 2^18, and level-shift (+128) */
     for (int x = 0; x < 8; x++) {
-        for (int y = 0; y < 8; y++) {
-            float sum = 0.0f;
-            for (int v = 0; v < 8; v++) {
-                sum += tmp[v * 8 + x] * pvc02v_idct_cos[v][y];
-            }
-            out[y * 8 + x] = pvc02v_clamp_u8((int)lrintf(sum) + 128);
+        const int32_t *col = ws + x;
+
+        if ((col[8 * 1] | col[8 * 2] | col[8 * 3] | col[8 * 4] |
+             col[8 * 5] | col[8 * 6] | col[8 * 7]) == 0) {
+            uint8_t dc_px = pvc02v_clamp_u8(((col[0] + 16) >> 5) + 128);
+            out[0 * 8 + x] = dc_px; out[1 * 8 + x] = dc_px;
+            out[2 * 8 + x] = dc_px; out[3 * 8 + x] = dc_px;
+            out[4 * 8 + x] = dc_px; out[5 * 8 + x] = dc_px;
+            out[6 * 8 + x] = dc_px; out[7 * 8 + x] = dc_px;
+            continue;
         }
+
+        int64_t z2 = col[8 * 2];
+        int64_t z3 = col[8 * 6];
+        int64_t z1 = (z2 + z3) * 4433;
+        int64_t tmp2 = z1 - z3 * 15137;
+        int64_t tmp3 = z1 + z2 * 6270;
+        int64_t tmp0 = ((int64_t)col[8 * 0] + (int64_t)col[8 * 4]) << 13;
+        int64_t tmp1 = ((int64_t)col[8 * 0] - (int64_t)col[8 * 4]) << 13;
+        int64_t tmp10 = tmp0 + tmp3;
+        int64_t tmp13 = tmp0 - tmp3;
+        int64_t tmp11 = tmp1 + tmp2;
+        int64_t tmp12 = tmp1 - tmp2;
+
+        tmp0 = col[8 * 7];
+        tmp1 = col[8 * 5];
+        tmp2 = col[8 * 3];
+        tmp3 = col[8 * 1];
+        z1 = tmp0 + tmp3;
+        z2 = tmp1 + tmp2;
+        z3 = tmp0 + tmp2;
+        int64_t z4 = tmp1 + tmp3;
+        int64_t z5 = (z3 + z4) * 9633;
+
+        tmp0 *= 2446;
+        tmp1 *= 16819;
+        tmp2 *= 25172;
+        tmp3 *= 12299;
+        z1 *= -7373;
+        z2 *= -20995;
+        z3 = z3 * -16069 + z5;
+        z4 = z4 * -3196 + z5;
+
+        tmp0 += z1 + z3;
+        tmp1 += z2 + z4;
+        tmp2 += z2 + z3;
+        tmp3 += z1 + z4;
+
+        out[0 * 8 + x] = pvc02v_clamp_u8((int)((tmp10 + tmp3 + 131072) >> 18) + 128);
+        out[7 * 8 + x] = pvc02v_clamp_u8((int)((tmp10 - tmp3 + 131072) >> 18) + 128);
+        out[1 * 8 + x] = pvc02v_clamp_u8((int)((tmp11 + tmp2 + 131072) >> 18) + 128);
+        out[6 * 8 + x] = pvc02v_clamp_u8((int)((tmp11 - tmp2 + 131072) >> 18) + 128);
+        out[2 * 8 + x] = pvc02v_clamp_u8((int)((tmp12 + tmp1 + 131072) >> 18) + 128);
+        out[5 * 8 + x] = pvc02v_clamp_u8((int)((tmp12 - tmp1 + 131072) >> 18) + 128);
+        out[3 * 8 + x] = pvc02v_clamp_u8((int)((tmp13 + tmp0 + 131072) >> 18) + 128);
+        out[4 * 8 + x] = pvc02v_clamp_u8((int)((tmp13 - tmp0 + 131072) >> 18) + 128);
     }
 }
 
@@ -292,7 +363,7 @@ static bool pvc02v_jpeg_decode_block(PVC02VJpegBits *b,
                                      uint8_t out[64])
 {
     int32_t coeff[64];
-    memset(coeff, 0, sizeof(coeff));
+    bool has_ac = false;
 
     int s = pvc02v_jpeg_decode_huff(b, h_dc);
     if (s < 0 || s > 15) {
@@ -300,7 +371,7 @@ static bool pvc02v_jpeg_decode_block(PVC02VJpegBits *b,
     }
     int diff = (s > 0) ? pvc02v_jpeg_extend((int)pvc02v_jpeg_get_bits(b, s), s) : 0;
     *dc_pred += diff;
-    coeff[0] = (*dc_pred) * (int32_t)qt[0];
+    int32_t dc_val = (*dc_pred) * (int32_t)qt[0];
 
     for (int k = 1; k < 64; ) {
         int rs = pvc02v_jpeg_decode_huff(b, h_ac);
@@ -321,8 +392,19 @@ static bool pvc02v_jpeg_decode_block(PVC02VJpegBits *b,
             break;
         }
         int val = pvc02v_jpeg_extend((int)pvc02v_jpeg_get_bits(b, sz), sz);
+        if (!has_ac) {
+            memset(coeff, 0, sizeof(coeff));
+            coeff[0] = dc_val;
+            has_ac = true;
+        }
         coeff[pvc02v_jpeg_zigzag[k]] = val * (int32_t)qt[k];
         k++;
+    }
+
+    if (!has_ac) {
+        uint8_t dc_px = pvc02v_clamp_u8(((dc_val + 4) >> 3) + 128);
+        memset(out, dc_px, 64);
+        return true;
     }
 
     pvc02v_jpeg_idct8x8(coeff, out);
@@ -1263,6 +1345,65 @@ static inline void pvc02v_codec_lower_irqs(PVC02VState *s, int ch)
     }
 }
 
+typedef struct Pvc02vPbScaleCtx {
+    const PVC02VJpegImage *dec;
+    uint32_t *dst_fb;
+    const int *sx_tab;
+    int dst_w;
+    int dst_h;
+    int box_x;
+    int box_y;
+    int box_w;
+    int box_h;
+    int n_stripes;
+} Pvc02vPbScaleCtx;
+
+static void pvc02v_pb_scale_stripe(size_t stripe_idx, void *opaque)
+{
+    const Pvc02vPbScaleCtx *ctx = (const Pvc02vPbScaleCtx *)opaque;
+    int dy0 = (int)((stripe_idx * (size_t)ctx->box_h) / (size_t)ctx->n_stripes);
+    int dy1 = (int)(((stripe_idx + 1) * (size_t)ctx->box_h) / (size_t)ctx->n_stripes);
+    const int dst_w = ctx->dst_w;
+    const int box_x = ctx->box_x;
+    const int box_w = ctx->box_w;
+    const int box_h = ctx->box_h;
+    const int dec_w = ctx->dec->width;
+    const int dec_h = ctx->dec->height;
+    const uint8_t *py = ctx->dec->y;
+    const uint8_t *pcb = ctx->dec->cb;
+    const uint8_t *pcr = ctx->dec->cr;
+    const int *sx_tab = ctx->sx_tab;
+
+    for (int dy = dy0; dy < dy1; dy++) {
+        int sy = (int)(((int64_t)dy * dec_h) / box_h);
+        if (sy >= dec_h) {
+            sy = dec_h - 1;
+        }
+        uint32_t *full_row = ctx->dst_fb + (size_t)(ctx->box_y + dy) * dst_w;
+        for (int lx = 0; lx < box_x; lx++) {
+            full_row[lx] = 0xFF000000u;
+        }
+        for (int rx = box_x + box_w; rx < dst_w; rx++) {
+            full_row[rx] = 0xFF000000u;
+        }
+        uint32_t *drow = full_row + box_x;
+        const size_t row_off = (size_t)sy * (size_t)dec_w;
+        for (int dx = 0; dx < box_w; dx++) {
+            size_t idx = row_off + (size_t)sx_tab[dx];
+            int yv = (int)py[idx];
+            int cb = (int)pcb[idx] - 128;
+            int cr = (int)pcr[idx] - 128;
+            int r = yv + ((359 * cr + 128) >> 8);
+            int g = yv - ((88 * cb + 183 * cr + 128) >> 8);
+            int b = yv + ((454 * cb + 128) >> 8);
+            drow[dx] = 0xFF000000u |
+                       ((uint32_t)pvc02v_clamp_u8(r) << 16) |
+                       ((uint32_t)pvc02v_clamp_u8(g) << 8) |
+                       (uint32_t)pvc02v_clamp_u8(b);
+        }
+    }
+}
+
 static void pvc02v_codec_decode_kick(PVC02VState *s, int ch)
 {
     pvc02v_codec_lower_irqs(s, ch);
@@ -1356,9 +1497,6 @@ static void pvc02v_codec_decode_kick(PVC02VState *s, int ch)
                 int dst_w = PVC02V_LV_W;
                 int dst_h = PVC02V_LV_H;
                 size_t npix = (size_t)dst_w * (size_t)dst_h;
-                for (size_t i = 0; i < npix; i++) {
-                    dst_fb[i] = 0xFF000000u;
-                }
                 int box_w, box_h;
                 if ((int64_t)dec.width * dst_h >= (int64_t)dst_w * dec.height) {
                     box_w = dst_w;
@@ -1371,25 +1509,40 @@ static void pvc02v_codec_decode_kick(PVC02VState *s, int ch)
                 box_h = MAX(1, MIN(dst_h, box_h));
                 int box_x = (dst_w - box_w) / 2;
                 int box_y = (dst_h - box_h) / 2;
-                for (int dy = 0; dy < box_h; dy++) {
-                    int sy = (int)(((int64_t)dy * dec.height) / box_h);
-                    if (sy >= dec.height) sy = dec.height - 1;
-                    uint32_t *drow = dst_fb + (size_t)(box_y + dy) * dst_w + box_x;
-                    for (int dx = 0; dx < box_w; dx++) {
-                        int sx = (int)(((int64_t)dx * dec.width) / box_w);
-                        if (sx >= dec.width) sx = dec.width - 1;
-                        size_t idx = (size_t)sy * dec.width + sx;
-                        int yv = (int)dec.y[idx];
-                        int cb = (int)dec.cb[idx] - 128;
-                        int cr = (int)dec.cr[idx] - 128;
-                        int r = yv + ((359 * cr + 128) >> 8);
-                        int g = yv - ((88 * cb + 183 * cr + 128) >> 8);
-                        int b = yv + ((454 * cb + 128) >> 8);
-                        drow[dx] = 0xFF000000u |
-                                   ((uint32_t)pvc02v_clamp_u8(r) << 16) |
-                                   ((uint32_t)pvc02v_clamp_u8(g) << 8) |
-                                   (uint32_t)pvc02v_clamp_u8(b);
+                for (int ty = 0; ty < box_y; ty++) {
+                    uint32_t *trow = dst_fb + (size_t)ty * dst_w;
+                    for (int tx = 0; tx < dst_w; tx++) {
+                        trow[tx] = 0xFF000000u;
                     }
+                }
+                for (int ty = box_y + box_h; ty < dst_h; ty++) {
+                    uint32_t *brow = dst_fb + (size_t)ty * dst_w;
+                    for (int tx = 0; tx < dst_w; tx++) {
+                        brow[tx] = 0xFF000000u;
+                    }
+                }
+                int sx_tab[PVC02V_LV_W];
+                for (int dx = 0; dx < box_w; dx++) {
+                    int sx = (int)(((int64_t)dx * dec.width) / box_w);
+                    sx_tab[dx] = (sx >= dec.width) ? (dec.width - 1) : sx;
+                }
+                Pvc02vPbScaleCtx sctx = {
+                    .dec = &dec,
+                    .dst_fb = dst_fb,
+                    .sx_tab = sx_tab,
+                    .dst_w = dst_w,
+                    .dst_h = dst_h,
+                    .box_x = box_x,
+                    .box_y = box_y,
+                    .box_w = box_w,
+                    .box_h = box_h,
+                    .n_stripes = (box_h >= 64) ? 8 : 1,
+                };
+                if (sctx.n_stripes > 1) {
+                    pvc02v_parallel_for((size_t)sctx.n_stripes,
+                                        pvc02v_pb_scale_stripe, &sctx);
+                } else {
+                    pvc02v_pb_scale_stripe(0, &sctx);
                 }
                 if (s->pb_slot_fb[slot]) {
                     s->pb_slot_valid[slot] = true;

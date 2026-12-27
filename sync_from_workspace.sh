@@ -23,8 +23,8 @@ cp "$WS/nova/gx9_plat.c" \
    "$WS/nova/gx9_natmenu.inc" \
    "$WS/nova/gx9_natmenu_font.inc" \
    "$HERE/src/"
-cp "$WS/nova/inc/stdio.h" "$WS/nova/inc/string.h" "$HERE/src/inc/"
-cp "$WS/nova/stub/loader_stub.c" "$WS/nova/stub/og_usb_patch.c" "$HERE/src/stub/"
+cp "$WS/nova/inc/stdio.h" "$WS/nova/inc/string.h" "$WS/nova/inc/wifi_guard_shared.h" "$HERE/src/inc/"
+cp "$WS/nova/stub/loader_stub.c" "$WS/nova/stub/og_usb_patch.c" "$WS/nova/stub/wifi_guard.c" "$HERE/src/stub/"
 
 echo "==> Syncing build & host tools..."
 cp "$WS/nova/build_nova.sh" \

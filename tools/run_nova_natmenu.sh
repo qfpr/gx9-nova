@@ -37,7 +37,7 @@ if [ "${#FINAL_ARGS[@]}" -eq 0 ]; then
   FINAL_ARGS=(-display "cocoa,show-cursor=on")
 fi
 
-exec "$Q" -M pvc02v -smp 3 -cpu cortex-a7 -m 1024 \
+exec "$Q" -M pvc02v -smp 4 -cpu cortex-a7 -m 1024 \
   -accel tcg,thread=multi,tb-size=512 \
   -drive "if=sd,format=raw,file=$NAT/gx9_sdcard_natmenu.img" \
   -device "loader,file=$D/loader1_patched.bin,addr=0x0" \

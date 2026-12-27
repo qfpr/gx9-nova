@@ -34,9 +34,21 @@ CFLAGS=(
   -w
 )
 
-echo "==> [1/5] Compiling Flash SD-Loader Stub (0x04760000) & USB OG Trampoline (0x04760A00)..."
+echo "==> [1/5] Compiling Flash SD-Loader Stub (0x04760000), Wi-Fi Guard (0x04761000) & USB OG Trampoline (0x04760A00)..."
 clang "${CFLAGS[@]}" -c "$HERE/nova/stub/loader_stub.c" -o "$OBJ/loader_stub.o"
 python3 "$HERE/nova/link_flat.py" 0x04760000 "$OUT/loader_stub.bin" "$OBJ/loader_stub.o"
+clang "${CFLAGS[@]}" -Oz -I"$HERE/nova/inc" -c "$HERE/nova/stub/wifi_guard.c" -o "$OBJ/wifi_guard.o"
+python3 "$HERE/nova/link_flat.py" 0x04761000 "$OUT/wifi_guard.bin" "$OBJ/wifi_guard.o"
+python3 - <<'PYEOF' "$OUT/wifi_guard.bin" "$OBJ/wifi_guard_blob.h"
+import sys
+b = open(sys.argv[1], "rb").read()
+assert 64 <= len(b) <= 3584, f"wifi_guard.bin out of bounds: {len(b)} B"
+rows = [",".join(f"0x{x:02x}u" for x in b[i:i+16]) for i in range(0, len(b), 16)]
+open(sys.argv[2], "w").write(
+    f"/* Auto-generated from wifi_guard.bin ({len(b)} bytes @ 0x04761000) */\n"
+    f"static const uint8_t g_wifi_guard_blob[{len(b)}] = {{\n    " + ",\n    ".join(rows) + "\n};\n"
+)
+PYEOF
 clang "${CFLAGS[@]}" -c "$HERE/nova/stub/og_usb_patch.c" -o "$OBJ/og_usb_patch.o"
 python3 "$HERE/nova/link_flat.py" 0x04760A00 "$OUT/og_usb_patch.bin" "$OBJ/og_usb_patch.o"
 
@@ -54,6 +66,7 @@ NFLAGS=(
   -DCUBE_HOST
   -DCN_HOST
   -DNOVA_NO_S9
+  -I"$OBJ"
   -I"$HERE/nova/inc"
   -I"$NOVA/cn/src"
   -I"$NOVA/src"

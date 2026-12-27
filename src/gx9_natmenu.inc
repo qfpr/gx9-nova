@@ -592,6 +592,16 @@ int gx9_natmenu_owns_osd(void)
     return ((g_nm_open && !g_nm_delegated && !g_nm_peek) || g_nm_closing_ticks > 0u) ? 1 : 0;
 }
 
+void gx9_natmenu_wifi_suspend(void)
+{
+    g_nm_open          = 0u;
+    g_nm_delegated     = 0u;
+    g_nm_peek          = 0u;
+    g_nm_closing_ticks = 0u;
+    g_nm_pulse_ticks   = 0u;
+    g_nm_swallow       = 0u;
+}
+
 /* ---- Stock Menu RAM + OSD Pixel Signature Verification ---- */
 
 static inline int gx9_stock_menu_ram_open(void)
@@ -2464,15 +2474,15 @@ static void nm_decode_font_glyph(const nm_glyph_t *g, uint8_t *dst)
     }
 }
 
-/* 128-slot direct-mapped decoded glyph cache in dedicated unused NOVA RAM (0x00950000..0x009CE1FF, 504.5 KB):
- * 100% isolated from HUD_CACHED_0/1 and NOVA_FB0/1 so glyph cache stays permanently warm! */
+/* 128-slot direct-mapped decoded glyph cache in High DDR (0x0AC00000..0x0AC7E1FF, 504.5 KB):
+ * 100% outside Core-3 Linux (0x00120000..0x03DFFFFF) and isolated from HUD_CACHED_0/1 & NOVA_FB0/1! */
 typedef struct {
     uint32_t tag;
     uint8_t  pix[72 * 56];
 } nm_gcache_slot_t;
 
 #define NM_GCACHE_SLOTS 128u
-#define NM_GCACHE_BASE  ((nm_gcache_slot_t *)0x00950000u)
+#define NM_GCACHE_BASE  ((nm_gcache_slot_t *)0x0AC00000u)
 
 static void nm_prepare_gcache(void)
 {

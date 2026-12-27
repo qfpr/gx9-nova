@@ -104,7 +104,7 @@ Every visual element in `v1.0.2A` was measured pixel-for-pixel against raw Plane
 | **Primary Font & Icon Pack** (`asset_blob`) | `134,272 B` | **`35,165 B`** | **`-73.8%` (`99,107 B` removed)**: Strips 84 unused Material icons & 10 unused legacy fonts, keeping only 3 compact fonts for the Live-View Quick Card & HUD capsules |
 | **S9 Vector Pictogram Pack** (`asset_blob_s9`) | `100,668 B` | **`3,020 B`** | **`-97.0%` (`97,648 B` removed)**: Strips 75 unused large pictograms, keeping only active rail & category vector icons |
 | **Total Legacy UI Code & Graphics Pruned** | `~396.9 KB` | **`~40.4 KB`** | **`~356.5 KB` (`~360 KB`) of legacy UI & graphic bloat eliminated** |
-| **New Native Stock-Menu Engine + Embedded `34 px` Font** | — | `gx9_natmenu.inc` + `457`-glyph `34 px` 4-bit RLE font (`~328 KB` `.rodata`) | Zero-SD-latency self-contained menu rendering while keeping total `GX9LDR.BIN` at a lean **`1,337,556 B` (`1.28 MB`)** |
+| **New Native Stock-Menu Engine + Embedded `34 px` Font** | — | `gx9_natmenu.inc` + `457`-glyph `34 px` 4-bit RLE font (`~328 KB` `.rodata`) | Zero-SD-latency self-contained menu rendering while keeping total `GX9LDR.BIN` at a lean **`1,349,204 B` (`1.29 MB`)** |
 
 - **Zero ThreadX Stack Bloat & Static `0 VFP` Hardware Safety Gate**:
   - Glyph/icon decode scratch buffers (`g_nm_glyph_buf`, `g_nm_icon_buf`) reside in static `.bss` (`0` large stack frames on `Task 0x08` or AVIO hooks);
@@ -125,8 +125,8 @@ flowchart LR
 1. **Single-Pass Direct `0xRRGGBBAA` OSD Rendering (`< 1.5 ms / frame`)**: Draws zebra rows, `#FFB316` highlight bars, and 8-bit anti-aliased glyphs directly into hardware Plane-6 format with zero intermediate canvas and zero `g_to_osd` conversion pass.
 2. **Per-Framebuffer Rail Caching + Active-Column `DCCMVAC`**: Static left-rail pixels (`x=0..123`) are cached per buffer via `g_nm_fb_rail_tag[2]`, and D-cache clean (`DCCMVAC`, clean without invalidate) runs strictly over `x=124..863`, saving **`~1.22 MB`** of redundant writes per frame and keeping both buffers warm in L1/L2 cache.
 3. **True `60 Hz` Hardware Plane-6 Latch (`0x0405F1BA + 0x0408D25C + 0x0406122E(2)`)**: Replicates Panasonic's full `AVIO_PLANE_SetOsdDisplaySource` (`0x0405F850`) sequence — updating the Plane-6 source bank, arming the VBlank hardware latch flags (`0x05EC40F0/F4/FC = 1`), and waking the AVIO VBlank task immediately rather than waiting up to `142 ms` for the `7.04 Hz` periodic stock timer.
-4. **Physically Isolated Framebuffers & Dual-Core SMP Hook Hardening**:
-   - `NOVA_FB0 (0x10E00000)` and `NOVA_FB1 (0x11058000)` are physically isolated from Live-View `NOVA_HUD_PA (0x112B0000)`, preventing any HUD/menu overlap corruption on entry or exit;
+4. **Physically Isolated High-DDR Framebuffers, Dual-Core SMP Hardening & Full Bluetooth/Wi-Fi Coexistence (`WFGD v1.0.5`)**:
+   - `NOVA_FB0 (0x1B440000)` and `NOVA_FB1 (0x1B7D0000)` are physically isolated from Live-View `NOVA_HUD_PA (0x1B100000 / 0x1B2A0000)` in unused High DDR (`0x0AC00000..0x0BB53FFF`), 100% outside Core-3 Linux (`0x00200000..0x03DFFFFF`) for zero-conflict always-on Bluetooth (`蓝牙 ON`), BLE Remote Wakeup (`top_state` `{7, 8, 9}`), and automatic post-Wi-Fi hot-reload once Core-3 reaches `1/1/x/4`;
    - Removes the `g_nm_in_self_flip` bypass window across all 3 AVIO Plane-6 hooks so concurrent `7.04 Hz` stock commits on dual-core Cortex-A7 SMP can never leak a stock menu frame mid-scroll, and holds the clean NOVA frame via `g_nm_closing_ticks` until the exact VBlank where stock commits a clean Live-View OSD buffer.
 5. **Deferred Idle-Live-View SD Persistence**: Zero synchronous FAT writes ever occur while browsing or adjusting menus; dirty configs flush cleanly in the background after returning to idle Live View.
 
@@ -166,7 +166,7 @@ flowchart LR
 ## 7. Installation, Upgrading & Running the Emulator
 
 ### 1. Installing or Upgrading on Real DC-GX9 V1.5 Hardware
-1. Download **`GX9-NOVA-v1.0.2A.zip`** and copy `SD/GX9LDR.BIN`, `SD/NOVAZH.BIN`, and `SD/NOVALUTS.BIN` to the root of your SD card *(upgrading from `v1.0.1` or `v1.0.2` only requires overwriting **`GX9LDR.BIN`**, `1,337,556` bytes, `SHA-256: 6e94dfd110684af60171ae0083f6f85548885cc6fa823ac02d700b17951745b2`; keep `NOVAZH.BIN` and `NOVALUTS.BIN` on the card as `NOVAZH.BIN` is used by the Live-View `AF/AE LOCK` Floating Card and HUD chips)*.
+1. Download **`GX9-NOVA-v1.0.2A.zip`** and copy `SD/GX9LDR.BIN`, `SD/NOVAZH.BIN`, and `SD/NOVALUTS.BIN` to the root of your SD card *(upgrading from `v1.0.1` or `v1.0.2` only requires overwriting **`GX9LDR.BIN`**, `1,349,204` bytes, `SHA-256: 0c42ba363fc253075d2afe095ff04d012ae765c9d0db3162506e07be3c490d33`; keep `NOVAZH.BIN` and `NOVALUTS.BIN` on the card as `NOVAZH.BIN` is used by the Live-View `AF/AE LOCK` Floating Card and HUD chips)*.
 2. Power the camera **OFF**, **remove the battery for 5–10 seconds** to clear previous DRAM self-refresh state, reinsert the battery and SD card, and load NOVA once via the Android USB-OTG APK or Desktop RAM Loader.
 3. Press `MENU`, select the 7th root tab **`✨`**, and verify **`NOVA Firmware [Ver.1.0.2A]`** under `Operation & System → Version & Body Info`.
 

@@ -480,6 +480,16 @@ int gx9_usb_route_on_reset(void)
     return -1;
 }
 
+void gx9_usb_route_wifi_suspend(void)
+{
+    g_r3_phase = R3_IDLE;
+    g_r3_t0_valid = 0u;
+    g_r3_zero_ticks = 0u;
+    if (g_nova_armed && GX9_USB_CTRL_STATE == 0u && !usb_route_cable_latched()) {
+        usb_route_restore_saved_ram();
+    }
+}
+
 void gx9_usb_route_toggle(void)
 {
     if (g_r3_phase != R3_IDLE) {

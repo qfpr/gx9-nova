@@ -140,7 +140,8 @@ typedef struct {
     uint16_t ae_iso_hi;
     uint8_t  ae_minss;
     int8_t   ae_expo_ofs;
-    uint8_t  pad4[2];
+    uint8_t  sim_nd;
+    uint8_t  pad4;
 } Pvc02vNovaIspMbox;
 
 static inline bool pvc02v_nova_isp_get(const PVC02VState *s, Pvc02vNovaIspMbox *out)
@@ -162,6 +163,15 @@ static inline uint32_t pvc02v_nova_isp_seq(const PVC02VState *s)
     }
     memcpy(hdr, s->ram_ptr + off, 8u);
     return (hdr[0] == PVC02V_NOVA_ISP_MAGIC) ? hdr[1] : 0u;
+}
+
+static inline uint8_t pvc02v_nova_sim_nd(const PVC02VState *s)
+{
+    Pvc02vNovaIspMbox mb;
+    if (pvc02v_nova_isp_get(s, &mb) && mb.sim_nd <= 3u) {
+        return mb.sim_nd;
+    }
+    return 0u;
 }
 
 /* Decode Panasonic 42-byte Venus Engine 28-segment gamma record (Q14: 0..16384)
@@ -470,29 +480,137 @@ static inline uint32_t pvc02v_rw2_bits(Pvc02vRw2BitStream *bs, int nbits)
     return (word >> (bs->vbits & 7u)) & ((1u << nbits) - 1u);
 }
 
+typedef struct Pvc02vRw2CacheHdr {
+    uint32_t magic;
+    uint32_t version;
+    uint64_t fsize;
+    int64_t  mtime_sec;
+    uint64_t head_fnv;
+    int32_t  out_w;
+    int32_t  out_h;
+    int32_t  sensor_w;
+    int32_t  sensor_h;
+    int32_t  cfa;
+    float    wb_shot[3];
+    float    wb_presets[7][3];
+    float    base_scale;
+    float    scene_ev100;
+} Pvc02vRw2CacheHdr;
+
+#define PVC02V_RW2_CACHE_MAGIC 0x32575243u /* "CRW2" */
+#define PVC02V_RW2_CACHE_VER   1u
+
+static char *pvc02v_rw2_cache_path(void)
+{
+    const char *env_flash = getenv("PVC02V_FLASH");
+    if (env_flash && env_flash[0] != '\0') {
+        const char *slash = strrchr(env_flash, '/');
+        if (slash) {
+            return g_strdup_printf("%.*s/gx9_rw2_lin_cache.bin",
+                                   (int)(slash - env_flash), env_flash);
+        }
+    }
+    return g_strdup("_build/gx9_rw2_lin_cache.bin");
+}
+
+static uint64_t pvc02v_fnv64(const void *data, size_t len, uint64_t seed)
+{
+    uint64_t h = seed ? seed : 14695981039346656037ULL;
+    const uint8_t *p = (const uint8_t *)data;
+    for (size_t i = 0; i < len; i++) {
+        h ^= (uint64_t)p[i];
+        h *= 1099511628211ULL;
+    }
+    return h;
+}
+
 static bool pvc02v_raw_load_rw2(PVC02VState *s, const char *path)
 {
+    struct stat st;
+    bool have_stat = (stat(path, &st) == 0 && st.st_size > 64);
+
     FILE *fp = fopen(path, "rb");
     if (!fp) {
         return false;
     }
+
+    /* Fast path: check pre-decoded linear RGB cache before reading/unpacking 25MB RW2 */
+    uint8_t head4k[4096];
+    size_t head_n = fread(head4k, 1, sizeof(head4k), fp);
+    uint64_t head_hash = pvc02v_fnv64(path, strlen(path), 0);
+    head_hash = pvc02v_fnv64(head4k, head_n, head_hash);
+    char *cache_path = pvc02v_rw2_cache_path();
+
+    if (have_stat && head_n >= 64) {
+        FILE *cf = fopen(cache_path, "rb");
+        if (cf) {
+            Pvc02vRw2CacheHdr hdr;
+            if (fread(&hdr, sizeof(hdr), 1, cf) == 1 &&
+                hdr.magic == PVC02V_RW2_CACHE_MAGIC &&
+                hdr.version == PVC02V_RW2_CACHE_VER &&
+                hdr.fsize == (uint64_t)st.st_size &&
+                hdr.mtime_sec == (int64_t)st.st_mtime &&
+                hdr.head_fnv == head_hash &&
+                hdr.out_w >= 32 && hdr.out_w <= 6000 &&
+                hdr.out_h >= 32 && hdr.out_h <= 6000) {
+                size_t lin_cnt = (size_t)hdr.out_w * (size_t)hdr.out_h * 3u;
+                size_t grid_cnt = 48u * 36u * 3u;
+                float *lin = g_try_new(float, lin_cnt);
+                float *grid = g_try_new(float, grid_cnt);
+                if (lin && grid &&
+                    fread(lin, sizeof(float), lin_cnt, cf) == lin_cnt &&
+                    fread(grid, sizeof(float), grid_cnt, cf) == grid_cnt) {
+                    fclose(cf);
+                    fclose(fp);
+                    g_free(cache_path);
+                    g_free(s->raw_lin_rgb);
+                    g_free(s->raw_grid48_rgb);
+                    s->raw_lin_rgb = lin;
+                    s->raw_grid48_rgb = grid;
+                    s->raw_w = hdr.out_w;
+                    s->raw_h = hdr.out_h;
+                    memcpy(s->raw_wb_shot, hdr.wb_shot, sizeof(s->raw_wb_shot));
+                    memcpy(s->raw_wb_presets, hdr.wb_presets, sizeof(s->raw_wb_presets));
+                    s->raw_base_scale = hdr.base_scale;
+                    s->raw_scene_ev100 = hdr.scene_ev100;
+                    s->raw_loaded = true;
+                    s->ae_dma_valid = false;
+                    fprintf(stderr,
+                            "[raw_isp] loaded cached %s (%dx%d -> %dx%d linear RGB, cfa=%d, "
+                            "wb=%.2f/%.2f/%.2f, scale=%.2f, ev100=%.2f)\n",
+                            path, hdr.sensor_w, hdr.sensor_h, hdr.out_w, hdr.out_h, hdr.cfa,
+                            s->raw_wb_shot[0], s->raw_wb_shot[1], s->raw_wb_shot[2],
+                            s->raw_base_scale, s->raw_scene_ev100);
+                    return true;
+                }
+                g_free(lin);
+                g_free(grid);
+            }
+            fclose(cf);
+        }
+    }
+
     if (fseek(fp, 0, SEEK_END) != 0) {
+        g_free(cache_path);
         fclose(fp);
         return false;
     }
     long fsize_l = ftell(fp);
     if (fsize_l <= 64 || fsize_l > 96L * 1024L * 1024L) {
+        g_free(cache_path);
         fclose(fp);
         return false;
     }
     size_t fsize = (size_t)fsize_l;
     if (fseek(fp, 0, SEEK_SET) != 0) {
+        g_free(cache_path);
         fclose(fp);
         return false;
     }
 
     uint8_t *buf = g_malloc(fsize);
     if (fread(buf, 1, fsize, fp) != fsize) {
+        g_free(cache_path);
         g_free(buf);
         fclose(fp);
         return false;
@@ -502,12 +620,14 @@ static bool pvc02v_raw_load_rw2(PVC02VState *s, const char *path)
     /* Panasonic RW2 TIFF-like magic: "II" + 0x0055 */
     if (fsize < 16 || buf[0] != 'I' || buf[1] != 'I' ||
         pvc02v_isp_le16(buf + 2) != 0x0055u) {
+        g_free(cache_path);
         g_free(buf);
         return false;
     }
 
     uint32_t ifd_off = pvc02v_isp_le32(buf + 4);
     if (ifd_off + 2u > fsize) {
+        g_free(cache_path);
         g_free(buf);
         return false;
     }
@@ -573,6 +693,7 @@ static bool pvc02v_raw_load_rw2(PVC02VState *s, const char *path)
     if (raw_format != 4 || sensor_w <= 0 || sensor_h <= 0 ||
         sensor_w > 10000 || sensor_h > 10000 ||
         raw_off == 0u || raw_off >= fsize) {
+        g_free(cache_path);
         g_free(buf);
         return false;
     }
@@ -585,6 +706,7 @@ static bool pvc02v_raw_load_rw2(PVC02VState *s, const char *path)
     int act_w = (crop_right - crop_left) & ~3;
     int act_h = (crop_bottom - crop_top) & ~3;
     if (act_w < 64 || act_h < 64) {
+        g_free(cache_path);
         g_free(buf);
         return false;
     }
@@ -740,6 +862,36 @@ static bool pvc02v_raw_load_rw2(PVC02VState *s, const char *path)
             dst[2] = (float)(sb * (double)inv);
         }
     }
+
+    s->ae_dma_valid = false;
+    if (have_stat && cache_path) {
+        FILE *cf = fopen(cache_path, "wb");
+        if (cf) {
+            Pvc02vRw2CacheHdr hdr;
+            memset(&hdr, 0, sizeof(hdr));
+            hdr.magic = PVC02V_RW2_CACHE_MAGIC;
+            hdr.version = PVC02V_RW2_CACHE_VER;
+            hdr.fsize = (uint64_t)st.st_size;
+            hdr.mtime_sec = (int64_t)st.st_mtime;
+            hdr.head_fnv = head_hash;
+            hdr.out_w = out_w;
+            hdr.out_h = out_h;
+            hdr.sensor_w = sensor_w;
+            hdr.sensor_h = sensor_h;
+            hdr.cfa = cfa;
+            memcpy(hdr.wb_shot, s->raw_wb_shot, sizeof(hdr.wb_shot));
+            memcpy(hdr.wb_presets, s->raw_wb_presets, sizeof(hdr.wb_presets));
+            hdr.base_scale = s->raw_base_scale;
+            hdr.scene_ev100 = s->raw_scene_ev100;
+            size_t lin_cnt = (size_t)out_w * (size_t)out_h * 3u;
+            size_t grid_cnt = 48u * 36u * 3u;
+            (void)fwrite(&hdr, sizeof(hdr), 1, cf);
+            (void)fwrite(s->raw_lin_rgb, sizeof(float), lin_cnt, cf);
+            (void)fwrite(s->raw_grid48_rgb, sizeof(float), grid_cnt, cf);
+            fclose(cf);
+        }
+    }
+    g_free(cache_path);
 
     fprintf(stderr,
             "[raw_isp] loaded %s (%dx%d -> %dx%d linear RGB, cfa=%d, "
@@ -1043,9 +1195,12 @@ static void pvc02v_isp_compute_wb(const PVC02VState *s, const Pvc02vIspParams *p
     }
 }
 
-/* ---- sRGB gamma LUT & Real-Time Linear RAW ISP Render ------------------- */
+/* ---- sRGB gamma LUT (with highlight rolloff folded in) & Fast 33^3 ISP --- */
 
-static uint8_t g_pvc02v_srgb_lut[4097];
+#define PVC02V_SRGB_LUT_MAX 16384
+static uint8_t g_pvc02v_srgb_lut[PVC02V_SRGB_LUT_MAX + 1];
+static uint8_t g_pvc02v_lut33_i0[256];
+static uint16_t g_pvc02v_lut33_f[256];
 static bool g_pvc02v_srgb_lut_ready;
 
 static void pvc02v_isp_init_lut(void)
@@ -1053,31 +1208,39 @@ static void pvc02v_isp_init_lut(void)
     if (g_pvc02v_srgb_lut_ready) {
         return;
     }
-    for (int i = 0; i <= 4096; i++) {
-        float lin = (float)i / 4096.0f;
+    for (int i = 0; i <= PVC02V_SRGB_LUT_MAX; i++) {
+        float lin = (float)i * (1.0f / 4096.0f);
+        if (lin > 0.78f) {
+            float over = lin - 0.78f;
+            lin = 0.78f + 0.22f * (over / (over + 0.22f));
+        }
         float out = (lin <= 0.0031308f)
             ? (12.92f * lin)
             : (1.055f * powf(lin, 1.0f / 2.4f) - 0.055f);
         int v = (int)(pvc02v_isp_clampf(out, 0.0f, 1.0f) * 255.0f + 0.5f);
         g_pvc02v_srgb_lut[i] = (uint8_t)v;
     }
+    for (int v = 0; v < 256; v++) {
+        if (v < 248) {
+            g_pvc02v_lut33_i0[v] = (uint8_t)(v >> 3);
+            g_pvc02v_lut33_f[v]  = (uint16_t)((v & 7) << 5); /* 0..224 / 256 */
+        } else {
+            g_pvc02v_lut33_i0[v] = 31u;
+            g_pvc02v_lut33_f[v]  = (uint16_t)(((v - 248) * 256 + 3) / 7);
+        }
+    }
+    g_pvc02v_lut33_f[255] = 256u;
     g_pvc02v_srgb_lut_ready = true;
 }
 
 static inline uint8_t pvc02v_isp_lin_to_srgb8(float lin)
 {
-    if (lin <= 0.0f) {
+    int idx = (int)(lin * 4096.0f + 0.5f);
+    if (idx <= 0) {
         return 0;
     }
-    if (lin > 0.78f) {
-        float over = lin - 0.78f;
-        lin = 0.78f + 0.22f * (over / (over + 0.22f));
-    }
-    int idx = (int)(lin * 4096.0f + 0.5f);
-    if (idx < 0) {
-        idx = 0;
-    } else if (idx > 4096) {
-        idx = 4096;
+    if (idx >= PVC02V_SRGB_LUT_MAX) {
+        return g_pvc02v_srgb_lut[PVC02V_SRGB_LUT_MAX];
     }
     return g_pvc02v_srgb_lut[idx];
 }
@@ -1179,13 +1342,480 @@ static void pvc02v_raw_isp_prepare_grade(const PVC02VState *s,
     }
 }
 
-static void pvc02v_raw_isp_render_rect(const PVC02VState *s,
+typedef struct Pvc02vBakeLutCtx {
+    const PVC02VState *s;
+    const Pvc02vIspGrade *g;
+    const Pvc02vNovaIspMbox *nova_ng;
+    const float *nova_tone_ptr;
+    uint16_t *post_lut; /* 33 * 33 * 33 * 3, Q4 (0..4080) */
+} Pvc02vBakeLutCtx;
+
+static void pvc02v_bake_post_lut_slice(size_t ir, void *opaque)
+{
+    Pvc02vBakeLutCtx *c = opaque;
+    const PVC02VState *s = c->s;
+    const Pvc02vIspGrade *g = c->g;
+    const float rf0 = (ir == 32u) ? 255.0f : (float)(ir * 8u);
+
+    for (size_t ig = 0; ig < 33u; ig++) {
+        const float gf0 = (ig == 32u) ? 255.0f : (float)(ig * 8u);
+        for (size_t ib = 0; ib < 33u; ib++) {
+            float r8f = rf0;
+            float g8f = gf0;
+            float b8f = (ib == 32u) ? 255.0f : (float)(ib * 8u);
+
+            if (g->contrast != 1.0f) {
+                r8f = (r8f - 127.5f) * g->contrast + 127.5f;
+                g8f = (g8f - 127.5f) * g->contrast + 127.5f;
+                b8f = (b8f - 127.5f) * g->contrast + 127.5f;
+            }
+            float lum = 0.299f * r8f + 0.587f * g8f + 0.114f * b8f;
+            if (g->sat != 1.0f) {
+                r8f = lum + (r8f - lum) * g->sat;
+                g8f = lum + (g8f - lum) * g->sat;
+                b8f = lum + (b8f - lum) * g->sat;
+            }
+            if (g->skin_warm != 0.0f) {
+                r8f *= (1.0f + g->skin_warm);
+                b8f *= (1.0f - g->skin_warm * 0.8f);
+            }
+            if (g->hue_shift != 0.0f) {
+                r8f += g->hue_shift * 255.0f;
+                g8f -= g->hue_shift * 255.0f * 0.5f;
+            }
+            if (s->lut3d_size >= 2 && s->lut3d_data) {
+                float fr = pvc02v_isp_clampf(r8f, 0.0f, 255.0f) * (1.0f / 255.0f);
+                float fg = pvc02v_isp_clampf(g8f, 0.0f, 255.0f) * (1.0f / 255.0f);
+                float fb = pvc02v_isp_clampf(b8f, 0.0f, 255.0f) * (1.0f / 255.0f);
+                pvc02v_lut3d_apply_tetra(s, &fr, &fg, &fb);
+                r8f = fr * 255.0f;
+                g8f = fg * 255.0f;
+                b8f = fb * 255.0f;
+            }
+            if (c->nova_ng) {
+                pvc02v_nova_isp_apply(c->nova_ng, c->nova_tone_ptr,
+                                      &r8f, &g8f, &b8f, 0, 0);
+            }
+            int qr = (int)(pvc02v_isp_clampf(r8f, 0.0f, 255.0f) * 16.0f + 0.5f);
+            int qg = (int)(pvc02v_isp_clampf(g8f, 0.0f, 255.0f) * 16.0f + 0.5f);
+            int qb = (int)(pvc02v_isp_clampf(b8f, 0.0f, 255.0f) * 16.0f + 0.5f);
+            uint16_t *dst = c->post_lut + ((ir * 33u + ig) * 33u + ib) * 3u;
+            dst[0] = (uint16_t)qr;
+            dst[1] = (uint16_t)qg;
+            dst[2] = (uint16_t)qb;
+        }
+    }
+}
+
+#define PVC02V_ISP_STRIPES 16
+
+typedef struct Pvc02vIspRenderCtx {
+    const float *lin;
+    int rw;
+    int rh;
+    const Pvc02vIspGrade *g;
+    const uint16_t *post_lut;
+    uint8_t nova_grain;
+    uint32_t *out_fb;
+    int out_stride;
+    int dst_x0;
+    int dst_w;
+    int dst_h;
+    const int *x0_tab;
+    const int *x1_tab;
+    const float *wx_tab;
+    const int *y0_tab;
+    const int *y1_tab;
+    const float *wy_tab;
+    bool want_hist;
+    uint32_t stripe_hist[PVC02V_ISP_STRIPES][128];
+} Pvc02vIspRenderCtx;
+
+static void pvc02v_raw_isp_render_stripe(size_t stripe, void *opaque)
+{
+    Pvc02vIspRenderCtx *rc = opaque;
+    const int dst_h = rc->dst_h;
+    const int y_start = (int)((stripe * (size_t)dst_h) / PVC02V_ISP_STRIPES);
+    const int y_end   = (int)(((stripe + 1u) * (size_t)dst_h) / PVC02V_ISP_STRIPES);
+    if (y_start >= y_end) {
+        return;
+    }
+
+    const float *lin = rc->lin;
+    const int rw = rc->rw;
+    const Pvc02vIspGrade *g = rc->g;
+    const uint16_t *post_lut = rc->post_lut;
+    const int dst_x0 = rc->dst_x0;
+    const int dst_w = rc->dst_w;
+    const int out_stride = rc->out_stride;
+    const uint8_t nova_grain = rc->nova_grain;
+    uint32_t *lhist = rc->want_hist ? rc->stripe_hist[stripe] : NULL;
+    if (lhist) {
+        memset(lhist, 0, 128 * sizeof(uint32_t));
+    }
+
+    const float m00 = g->m[0][0], m01 = g->m[0][1], m02 = g->m[0][2];
+    const float m10 = g->m[1][0], m11 = g->m[1][1], m12 = g->m[1][2];
+    const float m20 = g->m[2][0], m21 = g->m[2][1], m22 = g->m[2][2];
+
+    for (int y = y_start; y < y_end; y++) {
+        uint32_t *drow = rc->out_fb + (size_t)y * (size_t)out_stride;
+        if (dst_x0 > 0) {
+            memset(drow, 0, (size_t)dst_x0 * sizeof(uint32_t));
+        }
+        if (dst_x0 + dst_w < out_stride) {
+            memset(drow + dst_x0 + dst_w, 0,
+                   (size_t)(out_stride - (dst_x0 + dst_w)) * sizeof(uint32_t));
+        }
+
+        const int y0 = rc->y0_tab[y];
+        const int y1 = rc->y1_tab[y];
+        const float wy = rc->wy_tab[y];
+        const float iwy = 1.0f - wy;
+        const float *rrow0 = lin + (size_t)y0 * (size_t)rw * 3u;
+        const float *rrow1 = lin + (size_t)y1 * (size_t)rw * 3u;
+
+        if (g->is_mono) {
+            for (int dx = 0; dx < dst_w; dx++) {
+                const int x = dst_x0 + dx;
+                const float wx = rc->wx_tab[dx];
+                const float iwx = 1.0f - wx;
+                const float w00 = iwx * iwy, w10 = wx * iwy;
+                const float w01 = iwx * wy,  w11 = wx * wy;
+                const float *p00 = rrow0 + (size_t)rc->x0_tab[dx] * 3u;
+                const float *p10 = rrow0 + (size_t)rc->x1_tab[dx] * 3u;
+                const float *p01 = rrow1 + (size_t)rc->x0_tab[dx] * 3u;
+                const float *p11 = rrow1 + (size_t)rc->x1_tab[dx] * 3u;
+
+                const float c0 = p00[0] * w00 + p10[0] * w10 + p01[0] * w01 + p11[0] * w11;
+                const float c1 = p00[1] * w00 + p10[1] * w10 + p01[1] * w01 + p11[1] * w11;
+                const float c2 = p00[2] * w00 + p10[2] * w10 + p01[2] * w01 + p11[2] * w11;
+
+                const float r8f = (float)pvc02v_isp_lin_to_srgb8(m00 * c0 + m01 * c1 + m02 * c2);
+                const float g8f = (float)pvc02v_isp_lin_to_srgb8(m10 * c0 + m11 * c1 + m12 * c2);
+                const float b8f = (float)pvc02v_isp_lin_to_srgb8(m20 * c0 + m21 * c1 + m22 * c2);
+
+                float lum = g->mw[0] * r8f + g->mw[1] * g8f + g->mw[2] * b8f;
+                lum = (lum - 127.5f) * g->contrast + 127.5f;
+                if (g->grain_lvl > 0) {
+                    uint32_t h = (uint32_t)x * 374761393u + (uint32_t)y * 668265263u;
+                    h = (h ^ (h >> 13)) * 1274126177u;
+                    lum += ((float)((h >> 16) & 0xFFu) / 127.5f - 1.0f) *
+                           (float)(g->grain_lvl * 5);
+                }
+                int iv = (int)(pvc02v_isp_clampf(lum, 0.0f, 255.0f) + 0.5f);
+                drow[x] = ((uint32_t)iv << 16) | ((uint32_t)iv << 8) | (uint32_t)iv;
+                if (lhist) {
+                    lhist[iv >> 1]++;
+                }
+            }
+        } else {
+            const int grain_mul = (int)nova_grain * 11; /* *5.5 in Q1 -> (.. * 11) >> 8 */
+            for (int dx = 0; dx < dst_w; dx++) {
+                const int x = dst_x0 + dx;
+                const float wx = rc->wx_tab[dx];
+                const float iwx = 1.0f - wx;
+                const float w00 = iwx * iwy, w10 = wx * iwy;
+                const float w01 = iwx * wy,  w11 = wx * wy;
+                const float *p00 = rrow0 + (size_t)rc->x0_tab[dx] * 3u;
+                const float *p10 = rrow0 + (size_t)rc->x1_tab[dx] * 3u;
+                const float *p01 = rrow1 + (size_t)rc->x0_tab[dx] * 3u;
+                const float *p11 = rrow1 + (size_t)rc->x1_tab[dx] * 3u;
+
+                const float c0 = p00[0] * w00 + p10[0] * w10 + p01[0] * w01 + p11[0] * w11;
+                const float c1 = p00[1] * w00 + p10[1] * w10 + p01[1] * w01 + p11[1] * w11;
+                const float c2 = p00[2] * w00 + p10[2] * w10 + p01[2] * w01 + p11[2] * w11;
+
+                const uint8_t r8 = pvc02v_isp_lin_to_srgb8(m00 * c0 + m01 * c1 + m02 * c2);
+                const uint8_t g8 = pvc02v_isp_lin_to_srgb8(m10 * c0 + m11 * c1 + m12 * c2);
+                const uint8_t b8 = pvc02v_isp_lin_to_srgb8(m20 * c0 + m21 * c1 + m22 * c2);
+
+                /* Fast pure-integer trilinear lookup in pre-baked 33x33x33 Q4 LUT */
+                const uint32_t ir0 = g_pvc02v_lut33_i0[r8];
+                const uint32_t ig0 = g_pvc02v_lut33_i0[g8];
+                const uint32_t ib0 = g_pvc02v_lut33_i0[b8];
+                const uint32_t fr  = g_pvc02v_lut33_f[r8];
+                const uint32_t fg  = g_pvc02v_lut33_f[g8];
+                const uint32_t fb  = g_pvc02v_lut33_f[b8];
+                const uint32_t ifr = 256u - fr, ifg = 256u - fg, ifb = 256u - fb;
+
+                const uint16_t *base00 = post_lut + ((ir0 * 33u + ig0) * 33u + ib0) * 3u;
+                const uint16_t *base01 = base00 + 33u * 3u;
+                const uint16_t *base10 = base00 + 33u * 33u * 3u;
+                const uint16_t *base11 = base10 + 33u * 3u;
+
+                const uint64_t w00_rg = (uint64_t)(ifr * ifg);
+                const uint64_t w01_rg = (uint64_t)(ifr * fg);
+                const uint64_t w10_rg = (uint64_t)(fr  * ifg);
+                const uint64_t w11_rg = (uint64_t)(fr  * fg);
+
+                uint64_t acc_r = (w00_rg * (base00[0] * ifb + base00[3] * fb) +
+                                  w01_rg * (base01[0] * ifb + base01[3] * fb) +
+                                  w10_rg * (base10[0] * ifb + base10[3] * fb) +
+                                  w11_rg * (base11[0] * ifb + base11[3] * fb));
+                uint64_t acc_g = (w00_rg * (base00[1] * ifb + base00[4] * fb) +
+                                  w01_rg * (base01[1] * ifb + base01[4] * fb) +
+                                  w10_rg * (base10[1] * ifb + base10[4] * fb) +
+                                  w11_rg * (base11[1] * ifb + base11[4] * fb));
+                uint64_t acc_b = (w00_rg * (base00[2] * ifb + base00[5] * fb) +
+                                  w01_rg * (base01[2] * ifb + base01[5] * fb) +
+                                  w10_rg * (base10[2] * ifb + base10[5] * fb) +
+                                  w11_rg * (base11[2] * ifb + base11[5] * fb));
+
+                int ir = (int)((acc_r + (1ULL << 27)) >> 28);
+                int ig = (int)((acc_g + (1ULL << 27)) >> 28);
+                int ib = (int)((acc_b + (1ULL << 27)) >> 28);
+
+                if (grain_mul > 0) {
+                    uint32_t h = (uint32_t)(x * 374761393u + y * 668265263u + 1442695041u);
+                    h = (h ^ (h >> 13)) * 1274126177u;
+                    int n = (((int)(h >> 24) - 128) * grain_mul) >> 8;
+                    ir += n; ig += n; ib += n;
+                    if (ir < 0) ir = 0; else if (ir > 255) ir = 255;
+                    if (ig < 0) ig = 0; else if (ig > 255) ig = 255;
+                    if (ib < 0) ib = 0; else if (ib > 255) ib = 255;
+                }
+
+                drow[x] = ((uint32_t)ir << 16) | ((uint32_t)ig << 8) | (uint32_t)ib;
+                if (lhist) {
+                    int iy = (77 * ir + 150 * ig + 29 * ib) >> 8;
+                    lhist[(iy > 255 ? 255 : iy) >> 1]++;
+                }
+            }
+        }
+    }
+}
+
+static inline uint32_t pvc02v_nd_mix32(uint32_t a, uint32_t b, uint32_t c, uint32_t d)
+{
+    uint32_t h = a * 0x9E3779B1u ^ b * 0x85EBCA77u ^ c * 0xC2B2AE3Du ^ d * 0x27D4EB2Fu;
+    h ^= h >> 15;
+    h *= 0x85EBCA77u;
+    h ^= h >> 13;
+    h *= 0xC2B2AE3Du;
+    return h ^ (h >> 16);
+}
+
+static float pvc02v_nd_val_noise(float x, float y)
+{
+    int xi = (int)floorf(x);
+    int yi = (int)floorf(y);
+    float fx = x - (float)xi;
+    float fy = y - (float)yi;
+    float ux = fx * fx * (3.0f - 2.0f * fx);
+    float uy = fy * fy * (3.0f - 2.0f * fy);
+    uint32_t h00 = pvc02v_nd_mix32((uint32_t)xi, (uint32_t)yi, 0x1357u, 0x2468u) & 0xFFFFu;
+    uint32_t h10 = pvc02v_nd_mix32((uint32_t)(xi + 1), (uint32_t)yi, 0x1357u, 0x2468u) & 0xFFFFu;
+    uint32_t h01 = pvc02v_nd_mix32((uint32_t)xi, (uint32_t)(yi + 1), 0x1357u, 0x2468u) & 0xFFFFu;
+    uint32_t h11 = pvc02v_nd_mix32((uint32_t)(xi + 1), (uint32_t)(yi + 1), 0x1357u, 0x2468u) & 0xFFFFu;
+    float v0 = (float)h00 + ((float)h10 - (float)h00) * ux;
+    float v1 = (float)h01 + ((float)h11 - (float)h01) * ux;
+    return (v0 + (v1 - v0) * uy) * (1.0f / 65535.0f);
+}
+
+typedef struct Pvc02vNdStackCtx {
+    const float *src;
+    float *dst;
+    int rw;
+    int rh;
+    int n_frames;
+    int shift;
+    bool motion_scene;
+    uint32_t phase_id;
+    uint32_t iso;
+    float inv_wb[3];
+} Pvc02vNdStackCtx;
+
+static void pvc02v_nd_stack_stripe(size_t stripe_idx, void *opaque)
+{
+    static const float ibis_dx[16] = {
+        0.00f,  0.14f, -0.14f,  0.10f, -0.10f,  0.18f, -0.18f,  0.07f,
+       -0.07f,  0.15f, -0.15f,  0.09f, -0.09f,  0.12f, -0.12f,  0.00f
+    };
+    static const float ibis_dy[16] = {
+        0.00f, -0.12f,  0.12f,  0.16f, -0.16f, -0.08f,  0.08f,  0.14f,
+       -0.14f,  0.11f, -0.11f, -0.15f,  0.15f, -0.06f,  0.06f,  0.00f
+    };
+    Pvc02vNdStackCtx *c = opaque;
+    const int rw = c->rw;
+    const int rh = c->rh;
+    const int y_beg = (int)((stripe_idx * (size_t)rh) / PVC02V_ISP_STRIPES);
+    const int y_end = (int)(((stripe_idx + 1u) * (size_t)rh) / PVC02V_ISP_STRIPES);
+    const int n_frames = c->n_frames;
+    const int shift = c->shift;
+    const float inv_rw = 1.0f / (float)rw;
+    const float inv_rh = 1.0f / (float)rh;
+    const float eff_iso = c->motion_scene ? fmaxf((float)c->iso, 3200.0f) : (float)c->iso;
+    const bool add_noise = (c->motion_scene || c->iso >= 800u);
+    const float read_adu = 8.0f * (eff_iso / 400.0f);
+    const float shot_scale = 22.0f * sqrtf(eff_iso / 400.0f);
+    const uint16_t rnd_off = (shift > 0) ? (uint16_t)(1u << (shift - 1)) : 0u;
+
+    for (int sy = y_beg; sy < y_end; sy++) {
+        const float v = ((float)sy + 0.5f) * inv_rh;
+        float *drow = c->dst + (size_t)sy * (size_t)rw * 3u;
+        for (int sx = 0; sx < rw; sx++) {
+            const float u = ((float)sx + 0.5f) * inv_rw;
+            const float *p_base = c->src + ((size_t)sy * (size_t)rw + (size_t)sx) * 3u;
+
+            /* Foreground flower petal occlusion mask (pink petals stay in front of waterfall) */
+            float fg = 0.0f;
+            if (c->motion_scene && p_base[0] > 1.35f * p_base[1] && p_base[0] > 0.06f) {
+                fg = pvc02v_isp_clampf((p_base[0] - 1.35f * p_base[1]) * 12.0f, 0.0f, 1.0f);
+            }
+
+            float w_mask = 0.0f;
+            float u_loc = 0.0f;
+            float s_mask = 0.0f;
+            if (c->motion_scene) {
+                if (u > 0.11f && u < 0.28f && v > 0.05f && v < 0.95f) {
+                    float wu = pvc02v_isp_clampf(fminf(u - 0.11f, 0.28f - u) * 50.0f, 0.0f, 1.0f);
+                    float wv = pvc02v_isp_clampf(fminf(v - 0.05f, 0.95f - v) * 25.0f, 0.0f, 1.0f);
+                    w_mask = wu * wv * (1.0f - fg);
+                    u_loc = (u - 0.11f) / 0.17f;
+                }
+                if (u > 0.29f && u < 0.36f && v > 0.07f && v < 0.21f) {
+                    float su = pvc02v_isp_clampf(fminf(u - 0.29f, 0.36f - u) * 80.0f, 0.0f, 1.0f);
+                    float sv = pvc02v_isp_clampf(fminf(v - 0.07f, 0.21f - v) * 60.0f, 0.0f, 1.0f);
+                    s_mask = su * sv * (1.0f - fg);
+                }
+            }
+
+            uint16_t acc_r = 0u, acc_g = 0u, acc_b = 0u;
+            for (int f = 0; f < n_frames; f++) {
+                float r0, g0, b0;
+                if (f == 0) {
+                    r0 = p_base[0];
+                    g0 = p_base[1];
+                    b0 = p_base[2];
+                } else {
+                    float fx = (float)sx + ibis_dx[f & 15];
+                    float fy = (float)sy + ibis_dy[f & 15];
+                    if (fx < 0.0f) fx = 0.0f; else if (fx > (float)(rw - 1)) fx = (float)(rw - 1);
+                    if (fy < 0.0f) fy = 0.0f; else if (fy > (float)(rh - 1)) fy = (float)(rh - 1);
+                    int x0 = (int)fx, y0 = (int)fy;
+                    int x1 = (x0 + 1 < rw) ? (x0 + 1) : x0;
+                    int y1 = (y0 + 1 < rh) ? (y0 + 1) : y0;
+                    float wx = fx - (float)x0, wy = fy - (float)y0;
+                    float iwx = 1.0f - wx, iwy = 1.0f - wy;
+                    const float *q00 = c->src + ((size_t)y0 * (size_t)rw + (size_t)x0) * 3u;
+                    const float *q10 = c->src + ((size_t)y0 * (size_t)rw + (size_t)x1) * 3u;
+                    const float *q01 = c->src + ((size_t)y1 * (size_t)rw + (size_t)x0) * 3u;
+                    const float *q11 = c->src + ((size_t)y1 * (size_t)rw + (size_t)x1) * 3u;
+                    float m00 = iwx * iwy, m10 = wx * iwy, m01 = iwx * wy, m11 = wx * wy;
+                    r0 = q00[0] * m00 + q10[0] * m10 + q01[0] * m01 + q11[0] * m11;
+                    g0 = q00[1] * m00 + q10[1] * m10 + q01[1] * m01 + q11[1] * m11;
+                    b0 = q00[2] * m00 + q10[2] * m10 + q01[2] * m01 + q11[2] * m11;
+                }
+
+                if (w_mask > 0.001f) {
+                    /* Flowing waterfall: 3 meandering stream channels + falling droplets */
+                    float vf = v - (float)(c->phase_id * 7u + (uint32_t)f) * 0.015f;
+                    float ch1 = expf(-powf((u_loc - (0.24f + 0.03f * sinf(vf * 18.0f))) * 9.0f, 2.0f));
+                    float ch2 = expf(-powf((u_loc - (0.52f + 0.03f * cosf(vf * 15.0f))) * 8.0f, 2.0f));
+                    float ch3 = expf(-powf((u_loc - (0.78f + 0.03f * sinf(vf * 21.0f))) * 9.5f, 2.0f));
+                    float ch = pvc02v_isp_clampf(ch1 + ch2 + ch3, 0.0f, 1.0f);
+                    float n1 = pvc02v_nd_val_noise(u_loc * 26.0f, vf * 58.0f);
+                    float n2 = pvc02v_nd_val_noise(u_loc * 54.0f + 7.3f, vf * 112.0f);
+                    float drop = powf(pvc02v_isp_clampf(n1 * 0.62f + n2 * 0.38f, 0.0f, 1.0f), 2.4f);
+                    float foam = ch * (0.04f + 0.85f * drop);
+                    float wr = (0.016f + foam * 0.50f) * c->inv_wb[0];
+                    float wg = (0.020f + foam * 0.54f) * c->inv_wb[1];
+                    float wb = (0.024f + foam * 0.60f) * c->inv_wb[2];
+                    r0 = r0 * (1.0f - w_mask) + wr * w_mask;
+                    g0 = g0 * (1.0f - w_mask) + wg * w_mask;
+                    b0 = b0 * (1.0f - w_mask) + wb * w_mask;
+                }
+                if (s_mask > 0.001f) {
+                    r0 = r0 * (1.0f - s_mask) + (0.032f * c->inv_wb[0]) * s_mask;
+                    g0 = g0 * (1.0f - s_mask) + (0.034f * c->inv_wb[1]) * s_mask;
+                    b0 = b0 * (1.0f - s_mask) + (0.038f * c->inv_wb[2]) * s_mask;
+                }
+
+                float vals[3] = { r0, g0, b0 };
+                uint16_t adu[3];
+                for (int ch = 0; ch < 3; ch++) {
+                    float lc = pvc02v_isp_clampf(vals[ch], 0.0f, 1.0f);
+                    float noise_adu = 0.0f;
+                    if (add_noise) {
+                        uint32_t h = pvc02v_nd_mix32((uint32_t)sx, (uint32_t)sy,
+                                                     c->phase_id * 31u + (uint32_t)f,
+                                                     (uint32_t)ch);
+                        float z = ((int)(h & 0x3FFu) - (int)((h >> 10) & 0x3FFu)) * (1.0f / 1023.0f);
+                        noise_adu = z * (read_adu + shot_scale * sqrtf(lc));
+                    }
+                    int a = (int)(128.0f + lc * 3967.0f + noise_adu + 0.5f);
+                    if (a < 0) a = 0; else if (a > 4095) a = 4095;
+                    adu[ch] = (uint16_t)a;
+                }
+                acc_r = (uint16_t)(acc_r + adu[0]);
+                acc_g = (uint16_t)(acc_g + adu[1]);
+                acc_b = (uint16_t)(acc_b + adu[2]);
+            }
+
+            uint16_t mr = (shift > 0) ? (uint16_t)((acc_r + rnd_off) >> shift) : acc_r;
+            uint16_t mg = (shift > 0) ? (uint16_t)((acc_g + rnd_off) >> shift) : acc_g;
+            uint16_t mb = (shift > 0) ? (uint16_t)((acc_b + rnd_off) >> shift) : acc_b;
+            drow[sx * 3 + 0] = ((int)mr > 128) ? (((float)mr - 128.0f) * (1.0f / 3967.0f)) : 0.0f;
+            drow[sx * 3 + 1] = ((int)mg > 128) ? (((float)mg - 128.0f) * (1.0f / 3967.0f)) : 0.0f;
+            drow[sx * 3 + 2] = ((int)mb > 128) ? (((float)mb - 128.0f) * (1.0f / 3967.0f)) : 0.0f;
+        }
+    }
+}
+
+static const float *pvc02v_raw_isp_get_sensor_lin(PVC02VState *s, uint8_t sim_nd,
+                                                  uint32_t iso, bool is_still)
+{
+    if (!s->nd_scene_motion && sim_nd == 0u) {
+        return s->raw_lin_rgb;
+    }
+    const int rw = s->raw_w;
+    const int rh = s->raw_h;
+    const int n_frames = (sim_nd == 1u) ? 4 : (sim_nd == 2u) ? 8 : (sim_nd == 3u) ? 16 : 1;
+    const int shift    = (sim_nd == 1u) ? 2 : (sim_nd == 2u) ? 3 : (sim_nd == 3u) ? 4 : 0;
+    const uint32_t phase_id = (!is_still || s->nd_fixed_phase) ? 0u : s->nd_shot_seq;
+    const uint64_t key = ((uint64_t)sim_nd << 56) |
+                         ((uint64_t)(s->nd_scene_motion ? 1u : 0u) << 55) |
+                         ((uint64_t)(iso & 0xFFFFu) << 32) |
+                         (uint64_t)phase_id;
+    if (s->nd_stack_valid && s->nd_stack_lin && s->nd_stack_key == key) {
+        return s->nd_stack_lin;
+    }
+    if (!s->nd_stack_lin) {
+        s->nd_stack_lin = g_new(float, (size_t)rw * (size_t)rh * 3u);
+    }
+    Pvc02vNdStackCtx ctx = {
+        .src = s->raw_lin_rgb,
+        .dst = s->nd_stack_lin,
+        .rw = rw,
+        .rh = rh,
+        .n_frames = n_frames,
+        .shift = shift,
+        .motion_scene = s->nd_scene_motion,
+        .phase_id = phase_id,
+        .iso = iso ? iso : 200u,
+        .inv_wb = {
+            (s->raw_wb_shot[0] > 0.1f) ? (1.0f / s->raw_wb_shot[0]) : 1.0f,
+            (s->raw_wb_shot[1] > 0.1f) ? (1.0f / s->raw_wb_shot[1]) : 1.0f,
+            (s->raw_wb_shot[2] > 0.1f) ? (1.0f / s->raw_wb_shot[2]) : 1.0f,
+        },
+    };
+    pvc02v_parallel_for(PVC02V_ISP_STRIPES, pvc02v_nd_stack_stripe, &ctx);
+    s->nd_stack_key = key;
+    s->nd_stack_valid = true;
+    return s->nd_stack_lin;
+}
+
+static void pvc02v_raw_isp_render_rect(PVC02VState *s,
                                        const Pvc02vIspGrade *g,
                                        uint32_t *out_fb, int out_stride,
                                        int dst_x0, int dst_w, int dst_h,
-                                       uint32_t *out_hist128)
+                                       uint32_t *out_hist128,
+                                       uint32_t iso, bool is_still)
 {
-    const float *lin = s->raw_lin_rgb;
+    if (dst_w <= 0 || dst_h <= 0) {
+        return;
+    }
     const int rw = s->raw_w;
     const int rh = s->raw_h;
     Pvc02vNovaIspMbox nova_isp;
@@ -1197,117 +1827,90 @@ static void pvc02v_raw_isp_render_rect(const PVC02VState *s,
         nova_tone_ptr = nova_tone_lut;
     }
 
-    if (out_hist128) {
-        memset(out_hist128, 0, 128 * sizeof(uint32_t));
+    uint16_t *post_lut = NULL;
+    Pvc02vNovaIspMbox nova_ng;
+    if (!g->is_mono) {
+        post_lut = g_new(uint16_t, 33u * 33u * 33u * 3u);
+        if (nova_isp_active) {
+            nova_ng = nova_isp;
+            nova_ng.grain = 0u;
+        }
+        Pvc02vBakeLutCtx bctx = {
+            .s = s,
+            .g = g,
+            .nova_ng = nova_isp_active ? &nova_ng : NULL,
+            .nova_tone_ptr = nova_tone_ptr,
+            .post_lut = post_lut,
+        };
+        pvc02v_parallel_for(33u, pvc02v_bake_post_lut_slice, &bctx);
     }
 
-    for (int y = 0; y < dst_h; y++) {
-        uint32_t *drow = out_fb + (size_t)y * (size_t)out_stride;
-        for (int x = 0; x < dst_x0; x++) {
-            drow[x] = 0u;
-        }
-        for (int x = dst_x0 + dst_w; x < out_stride; x++) {
-            drow[x] = 0u;
-        }
+    int *x0_tab = g_new(int, (size_t)dst_w);
+    int *x1_tab = g_new(int, (size_t)dst_w);
+    float *wx_tab = g_new(float, (size_t)dst_w);
+    for (int dx = 0; dx < dst_w; dx++) {
+        double fx = g->sx0 + ((double)dx + 0.5) * g->src_cw / (double)dst_w - 0.5;
+        if (fx < 0.0) { fx = 0.0; }
+        if (fx > (double)(rw - 1)) { fx = (double)(rw - 1); }
+        int x0 = (int)fx;
+        x0_tab[dx] = x0;
+        x1_tab[dx] = (x0 + 1 < rw) ? (x0 + 1) : x0;
+        wx_tab[dx] = (float)(fx - (double)x0);
+    }
 
+    int *y0_tab = g_new(int, (size_t)dst_h);
+    int *y1_tab = g_new(int, (size_t)dst_h);
+    float *wy_tab = g_new(float, (size_t)dst_h);
+    for (int y = 0; y < dst_h; y++) {
         double fy = g->sy0 + ((double)y + 0.5) * g->src_ch / (double)dst_h - 0.5;
         if (fy < 0.0) { fy = 0.0; }
         if (fy > (double)(rh - 1)) { fy = (double)(rh - 1); }
         int y0 = (int)fy;
-        int y1 = (y0 + 1 < rh) ? (y0 + 1) : y0;
-        float wy = (float)(fy - (double)y0);
-        const float *rrow0 = lin + (size_t)y0 * (size_t)rw * 3u;
-        const float *rrow1 = lin + (size_t)y1 * (size_t)rw * 3u;
+        y0_tab[y] = y0;
+        y1_tab[y] = (y0 + 1 < rh) ? (y0 + 1) : y0;
+        wy_tab[y] = (float)(fy - (double)y0);
+    }
 
-        for (int dx = 0; dx < dst_w; dx++) {
-            int x = dst_x0 + dx;
-            double fx = g->sx0 + ((double)dx + 0.5) * g->src_cw / (double)dst_w - 0.5;
-            if (fx < 0.0) { fx = 0.0; }
-            if (fx > (double)(rw - 1)) { fx = (double)(rw - 1); }
-            int x0 = (int)fx;
-            int x1 = (x0 + 1 < rw) ? (x0 + 1) : x0;
-            float wx = (float)(fx - (double)x0);
+    Pvc02vIspRenderCtx rctx;
+    memset(&rctx, 0, sizeof(rctx));
+    rctx.lin = pvc02v_raw_isp_get_sensor_lin(s, nova_isp_active ? nova_isp.sim_nd : 0u,
+                                             iso, is_still);
+    rctx.rw = rw;
+    rctx.rh = rh;
+    rctx.g = g;
+    rctx.post_lut = post_lut;
+    rctx.nova_grain = nova_isp_active ? nova_isp.grain : 0u;
+    rctx.out_fb = out_fb;
+    rctx.out_stride = out_stride;
+    rctx.dst_x0 = dst_x0;
+    rctx.dst_w = dst_w;
+    rctx.dst_h = dst_h;
+    rctx.x0_tab = x0_tab;
+    rctx.x1_tab = x1_tab;
+    rctx.wx_tab = wx_tab;
+    rctx.y0_tab = y0_tab;
+    rctx.y1_tab = y1_tab;
+    rctx.wy_tab = wy_tab;
+    rctx.want_hist = (out_hist128 != NULL);
 
-            const float *p00 = rrow0 + (size_t)x0 * 3u;
-            const float *p10 = rrow0 + (size_t)x1 * 3u;
-            const float *p01 = rrow1 + (size_t)x0 * 3u;
-            const float *p11 = rrow1 + (size_t)x1 * 3u;
+    pvc02v_parallel_for(PVC02V_ISP_STRIPES, pvc02v_raw_isp_render_stripe, &rctx);
 
-            float w00 = (1.0f - wx) * (1.0f - wy);
-            float w10 = wx * (1.0f - wy);
-            float w01 = (1.0f - wx) * wy;
-            float w11 = wx * wy;
-
-            float c0 = p00[0] * w00 + p10[0] * w10 + p01[0] * w01 + p11[0] * w11;
-            float c1 = p00[1] * w00 + p10[1] * w10 + p01[1] * w01 + p11[1] * w11;
-            float c2 = p00[2] * w00 + p10[2] * w10 + p01[2] * w01 + p11[2] * w11;
-
-            float lr = g->m[0][0] * c0 + g->m[0][1] * c1 + g->m[0][2] * c2;
-            float lg = g->m[1][0] * c0 + g->m[1][1] * c1 + g->m[1][2] * c2;
-            float lb = g->m[2][0] * c0 + g->m[2][1] * c1 + g->m[2][2] * c2;
-
-            float r8f = (float)pvc02v_isp_lin_to_srgb8(lr);
-            float g8f = (float)pvc02v_isp_lin_to_srgb8(lg);
-            float b8f = (float)pvc02v_isp_lin_to_srgb8(lb);
-
-            if (g->is_mono) {
-                float lum = g->mw[0] * r8f + g->mw[1] * g8f + g->mw[2] * b8f;
-                lum = (lum - 127.5f) * g->contrast + 127.5f;
-                if (g->grain_lvl > 0) {
-                    uint32_t h = (uint32_t)x * 374761393u + (uint32_t)y * 668265263u;
-                    h = (h ^ (h >> 13)) * 1274126177u;
-                    float gnoise = ((float)((h >> 16) & 0xFFu) / 127.5f - 1.0f) *
-                                   (float)(g->grain_lvl * 5);
-                    lum += gnoise;
-                }
-                int iv = (int)(pvc02v_isp_clampf(lum, 0.0f, 255.0f) + 0.5f);
-                drow[x] = ((uint32_t)iv << 16) | ((uint32_t)iv << 8) | (uint32_t)iv;
-                if (out_hist128) {
-                    out_hist128[iv >> 1]++;
-                }
-            } else {
-                if (g->contrast != 1.0f) {
-                    r8f = (r8f - 127.5f) * g->contrast + 127.5f;
-                    g8f = (g8f - 127.5f) * g->contrast + 127.5f;
-                    b8f = (b8f - 127.5f) * g->contrast + 127.5f;
-                }
-                float lum = 0.299f * r8f + 0.587f * g8f + 0.114f * b8f;
-                if (g->sat != 1.0f) {
-                    r8f = lum + (r8f - lum) * g->sat;
-                    g8f = lum + (g8f - lum) * g->sat;
-                    b8f = lum + (b8f - lum) * g->sat;
-                }
-                if (g->skin_warm != 0.0f) {
-                    r8f *= (1.0f + g->skin_warm);
-                    b8f *= (1.0f - g->skin_warm * 0.8f);
-                }
-                if (g->hue_shift != 0.0f) {
-                    r8f += g->hue_shift * 255.0f;
-                    g8f -= g->hue_shift * 255.0f * 0.5f;
-                }
-                if (s->lut3d_size >= 2 && s->lut3d_data) {
-                    float fr = pvc02v_isp_clampf(r8f, 0.0f, 255.0f) * (1.0f / 255.0f);
-                    float fg = pvc02v_isp_clampf(g8f, 0.0f, 255.0f) * (1.0f / 255.0f);
-                    float fb = pvc02v_isp_clampf(b8f, 0.0f, 255.0f) * (1.0f / 255.0f);
-                    pvc02v_lut3d_apply_tetra(s, &fr, &fg, &fb);
-                    r8f = fr * 255.0f;
-                    g8f = fg * 255.0f;
-                    b8f = fb * 255.0f;
-                }
-                if (nova_isp_active) {
-                    pvc02v_nova_isp_apply(&nova_isp, nova_tone_ptr, &r8f, &g8f, &b8f, x, y);
-                }
-                int ir = (int)(pvc02v_isp_clampf(r8f, 0.0f, 255.0f) + 0.5f);
-                int ig = (int)(pvc02v_isp_clampf(g8f, 0.0f, 255.0f) + 0.5f);
-                int ib = (int)(pvc02v_isp_clampf(b8f, 0.0f, 255.0f) + 0.5f);
-                drow[x] = ((uint32_t)ir << 16) | ((uint32_t)ig << 8) | (uint32_t)ib;
-                if (out_hist128) {
-                    int iy = (77 * ir + 150 * ig + 29 * ib) >> 8;
-                    out_hist128[(iy > 255 ? 255 : iy) >> 1]++;
-                }
+    if (out_hist128) {
+        memset(out_hist128, 0, 128 * sizeof(uint32_t));
+        for (int st = 0; st < PVC02V_ISP_STRIPES; st++) {
+            for (int b = 0; b < 128; b++) {
+                out_hist128[b] += rctx.stripe_hist[st][b];
             }
         }
     }
+
+    g_free(wy_tab);
+    g_free(y1_tab);
+    g_free(y0_tab);
+    g_free(wx_tab);
+    g_free(x1_tab);
+    g_free(x0_tab);
+    g_free(post_lut);
 }
 
 static void pvc02v_raw_isp_render(PVC02VState *s, const Pvc02vIspParams *p,
@@ -1337,7 +1940,8 @@ static void pvc02v_raw_isp_render(PVC02VState *s, const Pvc02vIspParams *p,
     s->lv_active_w = dst_w;
 
     pvc02v_raw_isp_render_rect(s, &grade, s->lv_fb, PVC02V_LV_W,
-                               dst_x0, dst_w, PVC02V_LV_H, out_hist128);
+                               dst_x0, dst_w, PVC02V_LV_H, out_hist128,
+                               p->out_iso, false);
 }
 
 static bool pvc02v_raw_isp_render_still(PVC02VState *s,
@@ -1361,7 +1965,8 @@ static bool pvc02v_raw_isp_render_still(PVC02VState *s,
     Pvc02vIspGrade grade;
     pvc02v_raw_isp_prepare_grade(s, &params, &grade);
     pvc02v_raw_isp_render_rect(s, &grade, out_rgb, dst_w,
-                               0, dst_w, dst_h, NULL);
+                               0, dst_w, dst_h, NULL,
+                               params.out_iso, true);
     return true;
 }
 
@@ -1623,53 +2228,62 @@ static void pvc02v_raw_isp_feed_native_ae(PVC02VState *s)
     /* Calibrated so Y_tgt=256 (Y_u32~4096) matches scene Ev100=13.64 */
     const float cell_full = 16130.0f;
     float gain = exp2f(phys_ev_cmos) * s->raw_base_scale;
+    int32_t gain_q16 = (int32_t)(gain * 65536.0f + 0.5f);
 
-    /* Build one 48x36 DMA frame (36 * 640 = 23040 bytes) */
-    uint8_t dma_buf[36u * 640u];
-    memset(dma_buf, 0, sizeof(dma_buf));
+    bool need_rebuild = !s->ae_dma_valid ||
+                        gain_q16 != s->ae_dma_gain_q16 ||
+                        memcmp(ob_arr, s->ae_dma_ob, sizeof(ob_arr)) != 0;
 
-    for (int zy = 0; zy < 36; zy++) {
-        uint8_t *row = dma_buf + (size_t)zy * 640u;
-        for (int zx = 0; zx < 48; zx++) {
-            const float *rgb = s->raw_grid48_rgb + ((size_t)zy * 48u + (size_t)zx) * 3u;
-            float cr = rgb[0] * s->raw_wb_shot[0] * gain;
-            float cg = rgb[1] * s->raw_wb_shot[1] * gain;
-            float cb = rgb[2] * s->raw_wb_shot[2] * gain;
+    if (need_rebuild) {
+        s->ae_dma_valid = true;
+        s->ae_dma_gain_q16 = gain_q16;
+        memcpy(s->ae_dma_ob, ob_arr, sizeof(ob_arr));
+        memset(s->ae_dma_cache, 0, sizeof(s->ae_dma_cache));
 
-            float over_sum = 0.0f;
-            float vals[4] = { cr, cg, cg, cb };
-            uint16_t hw[4];
-            for (int c = 0; c < 4; c++) {
-                float v = vals[c];
-                if (v > 1.0f) {
-                    over_sum += (v - 1.0f);
-                    v = 1.0f;
-                } else if (v < 0.0f) {
-                    v = 0.0f;
+        const float gr = s->raw_wb_shot[0] * gain;
+        const float gg = s->raw_wb_shot[1] * gain;
+        const float gb = s->raw_wb_shot[2] * gain;
+
+        for (int zy = 0; zy < 36; zy++) {
+            uint8_t *row = s->ae_dma_cache + (size_t)zy * 640u;
+            for (int zx = 0; zx < 48; zx++) {
+                const float *rgb = s->raw_grid48_rgb + ((size_t)zy * 48u + (size_t)zx) * 3u;
+                float vals[4] = { rgb[0] * gr, rgb[1] * gg, rgb[1] * gg, rgb[2] * gb };
+                float over_sum = 0.0f;
+                uint16_t hw[4];
+                for (int c = 0; c < 4; c++) {
+                    float v = vals[c];
+                    if (v > 1.0f) {
+                        over_sum += (v - 1.0f);
+                        v = 1.0f;
+                    } else if (v < 0.0f) {
+                        v = 0.0f;
+                    }
+                    int32_t acc = (int32_t)(v * cell_full + 0.5f) + (int32_t)ob_arr[c];
+                    if (acc < 0) { acc = 0; }
+                    if (acc > 65535) { acc = 65535; }
+                    hw[c] = (uint16_t)acc;
                 }
-                int32_t acc = (int32_t)llroundf(v * cell_full) + (int32_t)ob_arr[c];
-                if (acc < 0) { acc = 0; }
-                if (acc > 65535) { acc = 65535; }
-                hw[c] = (uint16_t)acc;
-            }
-            /* Pack hw[0..3] in R, G2, G1, B (mode 0) at row + zx*8 */
-            uint8_t *cell = row + (size_t)zx * 8u;
-            cell[0] = (uint8_t)(hw[0] & 0xFFu);
-            cell[1] = (uint8_t)(hw[0] >> 8);
-            cell[2] = (uint8_t)(hw[2] & 0xFFu);
-            cell[3] = (uint8_t)(hw[2] >> 8);
-            cell[4] = (uint8_t)(hw[1] & 0xFFu);
-            cell[5] = (uint8_t)(hw[1] >> 8);
-            cell[6] = (uint8_t)(hw[3] & 0xFFu);
-            cell[7] = (uint8_t)(hw[3] >> 8);
+                uint8_t *cell = row + (size_t)zx * 8u;
+                cell[0] = (uint8_t)(hw[0] & 0xFFu);
+                cell[1] = (uint8_t)(hw[0] >> 8);
+                cell[2] = (uint8_t)(hw[2] & 0xFFu);
+                cell[3] = (uint8_t)(hw[2] >> 8);
+                cell[4] = (uint8_t)(hw[1] & 0xFFu);
+                cell[5] = (uint8_t)(hw[1] >> 8);
+                cell[6] = (uint8_t)(hw[3] & 0xFFu);
+                cell[7] = (uint8_t)(hw[3] >> 8);
 
-            /* Clip count per sub-cell (max 53/sub-cell -> ~640 per 12x12 zone) */
-            int clip = (over_sum > 0.0f)
-                ? (int)llroundf(pvc02v_isp_clampf(over_sum * 16.0f, 1.0f, 53.0f))
-                : 0;
-            row[0x1F8u + (size_t)zx * 2u + 0u] = (uint8_t)(clip & 0xFF);
-            row[0x1F8u + (size_t)zx * 2u + 1u] = (uint8_t)(clip >> 8);
+                int clip = (over_sum > 0.0f)
+                    ? (int)(pvc02v_isp_clampf(over_sum * 16.0f, 1.0f, 53.0f) + 0.5f)
+                    : 0;
+                row[0x1F8u + (size_t)zx * 2u + 0u] = (uint8_t)(clip & 0xFF);
+                row[0x1F8u + (size_t)zx * 2u + 1u] = (uint8_t)(clip >> 8);
+            }
         }
+    } else if ((s->isp_tick_div & 3u) != 0u) {
+        /* When exposure gain & OB are unchanged, only refresh DDR ring slots every 4th VD */
+        return;
     }
 
     /* Write into all active 1728-zone ISP DMA ring slots (0x09384000..0x093C4000)
@@ -1678,7 +2292,7 @@ static void pvc02v_raw_isp_feed_native_ae(PVC02VState *s)
         0x09384000u, 0x09394000u, 0x093A4000u, 0x093B4000u, 0x093C4000u
     };
     for (size_t i = 0; i < ARRAY_SIZE(ring_addrs); i++) {
-        memcpy(s->ram_ptr + ring_addrs[i], dma_buf, sizeof(dma_buf));
+        memcpy(s->ram_ptr + ring_addrs[i], s->ae_dma_cache, sizeof(s->ae_dma_cache));
     }
 
     static const uint32_t desc_addrs[2] = { 0x05F81770u, 0x05F81D70u };
@@ -1691,13 +2305,13 @@ static void pvc02v_raw_isp_feed_native_ae(PVC02VState *s)
         } else if (ptr < 0x50000000u) {
             phys = ptr & 0x0FFFFFFFu; /* alias1 0x1xxxxxxx == 0x0xxxxxxx in s->ram_ptr */
         }
-        if (phys >= 0x04000000u && phys + sizeof(dma_buf) <= PVC02V_RAM_SIZE) {
+        if (phys >= 0x04000000u && phys + sizeof(s->ae_dma_cache) <= PVC02V_RAM_SIZE) {
             bool already = false;
             for (size_t j = 0; j < ARRAY_SIZE(ring_addrs); j++) {
                 if (phys == ring_addrs[j]) { already = true; break; }
             }
             if (!already) {
-                memcpy(s->ram_ptr + phys, dma_buf, sizeof(dma_buf));
+                memcpy(s->ram_ptr + phys, s->ae_dma_cache, sizeof(s->ae_dma_cache));
             }
         }
     }
@@ -1719,7 +2333,9 @@ static void pvc02v_raw_isp_tick(PVC02VState *s, bool force)
     }
 
     bool lv_up = pvc02v_lv_visible(s);
-    uint32_t sig = pvc02v_isp_sig(&params);
+    uint32_t sig = pvc02v_isp_sig(&params) ^ (pvc02v_nova_isp_seq(s) * 0x9E3779B9u) ^
+                   (s->nd_scene_motion ? 0x5A170000u : 0u) ^
+                   ((uint32_t)pvc02v_nova_sim_nd(s) << 24);
 
     bool zebra_changed = (params.zebra_mode != s->raw_zebra_mode ||
                           params.zebra_thresh != s->raw_zebra_thresh);
@@ -1795,7 +2411,9 @@ static void pvc02v_raw_isp_vd_tick(PVC02VState *s)
         io[13] = (uint8_t)tm_now.tm_hour;
         io[14] = (uint8_t)tm_now.tm_min;
     }
-    uint32_t sig = pvc02v_isp_sig(&params) ^ (pvc02v_nova_isp_seq(s) * 0x9E3779B9u);
+    uint32_t sig = pvc02v_isp_sig(&params) ^ (pvc02v_nova_isp_seq(s) * 0x9E3779B9u) ^
+                   (s->nd_scene_motion ? 0x5A170000u : 0u) ^
+                   ((uint32_t)pvc02v_nova_sim_nd(s) << 24);
     s->raw_zebra_mode = params.zebra_mode;
     s->raw_zebra_thresh = params.zebra_thresh;
 
@@ -1831,6 +2449,14 @@ static void pvc02v_raw_isp_init(PVC02VState *s)
     s->lv_active_x0 = 0;
     s->lv_active_w = PVC02V_LV_W;
     s->ae_mode = PVC02V_AE_NATIVE;
+    const char *env_nds = getenv("PVC02V_ND_SCENE");
+    s->nd_scene_motion = (env_nds && env_nds[0] != '\0' && strcmp(env_nds, "0") != 0);
+    const char *env_ndf = getenv("PVC02V_ND_FIXED_PHASE");
+    s->nd_fixed_phase = (env_ndf && env_ndf[0] != '\0' && strcmp(env_ndf, "0") != 0);
+    s->nd_shot_seq = 0;
+    s->nd_stack_lin = NULL;
+    s->nd_stack_key = 0;
+    s->nd_stack_valid = false;
 
     const char *env_ae = getenv("PVC02V_AE_MODE");
     if (env_ae && strcmp(env_ae, "apex") == 0) {
