@@ -285,6 +285,13 @@ static uint16_t         g_nm_rep_cnt    = 0;
 static uint32_t         g_nm_swallow    = 0;
 static uint8_t          g_nm_pulse_ticks = 0;
 static uint32_t         g_nm_pulse_key  = 0;
+static uint8_t          g_nm_rail_pre_ticks = 0;
+static uint8_t          g_nm_rail_pre_tries = 0;
+static volatile uint8_t g_nm_handoff_active = 0;
+static uint8_t          g_nm_handoff_target = 0;
+static uint8_t          g_nm_handoff_phase  = 0;
+static uint8_t          g_nm_handoff_budget = 0;
+static uint32_t         g_nm_handoff_key    = 0;
 static uint8_t          g_nm_pos_dirty  = 0;
 static uint8_t          g_nm_cfg_dirty  = 0;
 static uint8_t          g_nm_save_gap   = 0;
@@ -322,13 +329,15 @@ typedef struct {
     uint32_t magic;
     uint8_t  last_on_nova;
     uint8_t  cat_sel;
-    uint8_t  depth;      /* 0 = 2nd-level categories, 1 = 3rd-level setting list */
-    uint8_t  pad0;
+    uint8_t  depth;        /* 0 = 2nd-level categories, 1 = 3rd-level setting list */
+    uint8_t  waveform_enc; /* 0 = legacy default (OFF), 1 = OFF, 2 = ON */
     int16_t  item_sel;
     int8_t   nd_choice;
     int8_t   nd_align;
-    uint32_t reserved;
+    uint32_t reserved;     /* bits0..1=boot_wf_enc, bit3=wf_pos_valid_v2, bits8..18=wf_x, bits20..29=wf_y */
 } gx9_nm_state_t;
+
+static uint8_t          g_nm_boot_wf_enc  = 0;
 
 static uint8_t          g_nm_last_on_nova = 0;
 static uint8_t          g_nm_saved_depth  = 0;
@@ -448,6 +457,8 @@ extern int ui_lut_strength;
 extern int menu_touch_on;
 extern int gx9_nd_choice;
 extern int gx9_nd_align_mode;
+extern int gx9_waveform_on;
+extern void gx9_waveform_withdraw(void);
 extern void gx9_nd_select(void);
 extern void gx9_sync_ui_modes_from_hw(void);
 extern const char *gx9_batt_text(int with_volt, int two_dec);
@@ -483,9 +494,14 @@ static void nm_state_save(void)
     s.last_on_nova = g_nm_last_on_nova ? 1u : 0u;
     s.cat_sel      = (uint8_t)nm_clamp(g_nm_cat_sel, 0, NM_NCATS - 1);
     s.depth        = g_nm_saved_depth ? 1u : 0u;
+    s.waveform_enc = gx9_waveform_on ? 2u : 1u;
     s.item_sel     = g_nm_saved_sel;
     s.nd_choice    = (int8_t)nm_clamp(gx9_nd_choice, 0, 4);
     s.nd_align     = (int8_t)nm_clamp(gx9_nd_align_mode, 0, 2);
+    s.reserved     = ((uint32_t)g_nm_boot_wf_enc & 3u) |
+                     8u |
+                     (((uint32_t)(gx9_wf_x & 0x7FF)) << 8) |
+                     (((uint32_t)(gx9_wf_y & 0x3FF)) << 20);
     p_file_write("A:\\GX9NM.CFG", &s, sizeof(s));
 }
 
@@ -499,13 +515,24 @@ static void nm_state_load(void)
         g_nm_cat_sel      = nm_clamp((int)s.cat_sel, 0, NM_NCATS - 1);
         g_nm_saved_depth  = (s.depth == 1u) ? 1u : 0u;
         g_nm_saved_sel    = (s.item_sel >= 0) ? s.item_sel : 0;
+        g_nm_boot_wf_enc  = (uint8_t)(s.reserved & 3u);
+        if (s.reserved & 8u) {
+            int sx = (int)((s.reserved >> 8) & 0x7FFu);
+            int sy = (int)((s.reserved >> 20) & 0x3FFu);
+            gx9_waveform_set_pos(sx, sy);
+        }
         if (gx9_boot_mode == 0) {
+            if (s.waveform_enc == 1u || s.waveform_enc == 2u) {
+                gx9_waveform_on = (s.waveform_enc == 2u) ? 1 : 0;
+            }
             gx9_nd_align_mode = nm_clamp((int)s.nd_align, 0, 2);
             int want_nd = nm_clamp((int)s.nd_choice, 0, 4);
             if (want_nd != gx9_nd_choice) {
                 gx9_nd_choice = want_nd;
                 gx9_nd_select();
             }
+        } else if (g_nm_boot_wf_enc == 1u || g_nm_boot_wf_enc == 2u) {
+            gx9_waveform_on = (g_nm_boot_wf_enc == 2u) ? 1 : 0;
         }
     }
 }
@@ -521,6 +548,33 @@ static void nm_mark_dirty(void)
     nm_snapshot_cursor();
     g_nm_pos_dirty = 1u;
     g_nm_cfg_dirty = 1u;
+}
+
+void gx9_natmenu_note_waveform_changed(void)
+{
+    if (!gx9_waveform_on) {
+        gx9_waveform_withdraw();
+    }
+    nm_mark_pos_dirty();
+}
+
+void gx9_natmenu_note_waveform_pos_changed(void)
+{
+    nm_mark_pos_dirty();
+}
+
+void gx9_natmenu_on_boot_save_default(void)
+{
+    g_nm_boot_wf_enc = gx9_waveform_on ? 2u : 1u;
+    nm_mark_pos_dirty();
+}
+
+void gx9_natmenu_on_boot_restore_default(void)
+{
+    if (g_nm_boot_wf_enc == 1u || g_nm_boot_wf_enc == 2u) {
+        gx9_waveform_on = (g_nm_boot_wf_enc == 2u) ? 1 : 0;
+        if (!gx9_waveform_on) gx9_waveform_withdraw();
+    }
 }
 
 void gx9_natmenu_defer_ext_save(void)
@@ -541,7 +595,7 @@ static void nm_idle_lv_save_tick(uint32_t keys)
     }
     if (!g_nm_pos_dirty && !g_nm_cfg_dirty) return;
     if (s2_holdoff > 0u) return;
-    if (g_nm_open || gx9_float_is_open() || g_nm_pulse_ticks > 0u || keys != 0u) return;
+    if (g_nm_open || gx9_float_is_open() || gx9_waveform_is_dragging() || g_nm_pulse_ticks > 0u || keys != 0u) return;
     if (!p_plain_shooting() || g_plain_stable_ticks < 40u || p_recording()) return;
     if (*(volatile uint8_t *)0x0611D1CCu != 5u) return; /* RTOS SD Drive 0 must be mounted */
 
@@ -594,12 +648,18 @@ int gx9_natmenu_owns_osd(void)
 
 void gx9_natmenu_wifi_suspend(void)
 {
-    g_nm_open          = 0u;
-    g_nm_delegated     = 0u;
-    g_nm_peek          = 0u;
-    g_nm_closing_ticks = 0u;
-    g_nm_pulse_ticks   = 0u;
-    g_nm_swallow       = 0u;
+    g_nm_open           = 0u;
+    g_nm_delegated      = 0u;
+    g_nm_peek           = 0u;
+    g_nm_closing_ticks  = 0u;
+    g_nm_pulse_ticks    = 0u;
+    g_nm_swallow        = 0u;
+    g_nm_rail_pre_ticks = 0u;
+    g_nm_rail_pre_tries = 0u;
+    g_nm_handoff_active = 0u;
+    g_nm_handoff_phase  = 0u;
+    g_nm_handoff_key    = 0u;
+    gx9_waveform_cancel_touch();
 }
 
 /* ---- Stock Menu RAM + OSD Pixel Signature Verification ---- */
@@ -608,18 +668,45 @@ static inline int gx9_stock_menu_ram_open(void)
 {
     uint16_t scr = *(volatile uint16_t *)0x05EC0B4Cu;
     /* Exclude plain Live View (0x1001) and plain Playback photo view (0x3001/0x300a),
-     * while matching Stock Main Menu in both normal mode (0x10bd) and USB/Setup mode (0x70a2)! */
+     * while matching Stock Main Menu in normal mode (0x10bd), Custom 3rd-level (sig2=0x0670),
+     * and USB/Setup mode (0x70a2)! */
     if (p_plain_shooting() || scr == 0x3001u || scr == 0x300Au) return 0;
+    uint16_t sig2 = *(volatile uint16_t *)GX9_STMENU_SIG2_PA;
     return (*(volatile uint8_t  *)GX9_STMENU_OPEN_PA == 1u) &&
            (*(volatile uint16_t *)GX9_STMENU_SIG1_PA == 0x05EBu) &&
-           (*(volatile uint16_t *)GX9_STMENU_SIG2_PA == 0x0530u);
+           (sig2 == 0x0530u || sig2 == 0x0670u);
 }
 
 static inline int gx9_stock_menu_on_rail(void)
 {
     return gx9_stock_menu_ram_open() &&
-           (*(volatile uint8_t *)GX9_STMENU_INLIST_PA == 0u) &&
-           (*(volatile uint8_t *)GX9_STMENU_STATE_PA == 27u);
+           (*(volatile uint16_t *)GX9_STMENU_SIG2_PA == 0x0530u) &&
+           (*(volatile uint8_t  *)GX9_STMENU_INLIST_PA == 0u) &&
+           (*(volatile uint8_t  *)GX9_STMENU_STATE_PA == 27u);
+}
+
+/* Compute next synthetic key needed to align underlying stock menu onto (Left Root Rail, target_tab) */
+static uint32_t nm_stock_next_step_key(uint8_t target_tab, int play_en)
+{
+    if (!gx9_stock_menu_ram_open()) return 0u;
+    if (!gx9_stock_menu_on_rail()) return K_LEFT;
+
+    uint8_t cur_tab = *(volatile uint8_t *)GX9_STMENU_TAB_PA;
+    if (cur_tab == target_tab) return 0u;
+
+    static const uint8_t ring[6] = { 0u, 9u, 1u, 2u, 21u, 3u };
+    int n = play_en ? 6 : 5;
+    int ci = -1, ti = -1;
+    for (int i = 0; i < n; i++) {
+        if (ring[i] == cur_tab) ci = i;
+        if (ring[i] == target_tab) ti = i;
+    }
+    if (ci < 0 || ti < 0) {
+        return (target_tab == 0u) ? K_DOWN : K_UP;
+    }
+    int down_steps = (ti - ci + n) % n;
+    int up_steps   = (ci - ti + n) % n;
+    return (down_steps <= up_steps) ? K_DOWN : K_UP;
 }
 
 /* Decode an S9 RLE glyph (from asset_blob_s9) into a raw 0..15 coverage buffer */
@@ -1007,10 +1094,10 @@ static void nm_rebuild_items(void)
         }
         break;
     }
-    case 4u: { /* 5. 取景辅助与显示 (Frame Guides + Shake HUD + Screen Overlays + Night Mode) */
+    case 4u: { /* 5. 取景辅助与显示 (Frame Guides + Shake HUD + Live Waveform + Screen Overlays + Night Mode) */
         static const char *const k_cat4[] = {
             "Frame guide", "Outside the frame", "Safe area", "构图辅助线",
-            "半按手抖提示", "电池电量显示", "Status chip in live view",
+            "半按手抖提示", "实时波形图", "电池电量显示", "Status chip in live view",
             "Red frame while recording", "静音快门闪框",
             "极简水平仪", "直方图半高", "Night mode"
         };
@@ -1151,13 +1238,13 @@ static void nm_cat_summary_str(int cat_idx, char *out, int cap)
         }
         break;
     case 4: /* 取景辅助与框线 */
-        if (cfg.guides > 0 || gx9_comp_guide > 0 || gx9_batt_hud > 0) strcpy(out, "ON");
+        if (cfg.guides > 0 || gx9_comp_guide > 0 || gx9_batt_hud > 0 || gx9_waveform_on > 0) strcpy(out, "ON");
         break;
     case 5: /* 界面与夜间模式 */
         strcpy(out, (i18n_lang() == 1) ? "EN" : "中文");
         break;
     case 7: /* 关于与机身信息 */
-        strcpy(out, "V1.0.2A");
+        strcpy(out, "V1.0.2C");
         break;
     default:
         break;
@@ -1172,6 +1259,10 @@ void gx9_natmenu_on_reset(void)
     cfg.touch = 1;
     cfg.open_combo = 0;
     ui_lut_strength = cfg.look_strength;
+    gx9_waveform_on = 0;
+    g_nm_boot_wf_enc = 0u;
+    gx9_waveform_reset_pos();
+    gx9_waveform_withdraw();
     if (g_nm_open) {
         g_nm_last_on_nova = 1u;
         nm_rebuild_items();
@@ -1211,6 +1302,11 @@ void gx9_natmenu_init(void)
     g_nm_peek = 0u;
     g_nm_closing_ticks = 0u;
     g_nm_auto_open_req = 0u;
+    g_nm_rail_pre_ticks = 0u;
+    g_nm_rail_pre_tries = 0u;
+    g_nm_handoff_active = 0u;
+    g_nm_handoff_phase  = 0u;
+    g_nm_handoff_key    = 0u;
     g_nm_focus = NM_F_CAT;
     g_nm_cat_sel = 0;
     g_nm_depth = 0;
@@ -1244,6 +1340,11 @@ void gx9_natmenu_open(int over_stock, int focus_mode)
     }
     g_nm_closing_ticks = 0u;
     g_nm_auto_open_req = 0u;
+    g_nm_rail_pre_ticks = 0u;
+    g_nm_rail_pre_tries = 0u;
+    g_nm_handoff_active = 0u;
+    g_nm_handoff_phase  = 0u;
+    g_nm_handoff_key    = 0u;
     g_nm_delegated = 0u;
     g_nm_over_stock = over_stock ? 1u : 0u;
     g_nm_peek = 0u;
@@ -1314,6 +1415,11 @@ void gx9_natmenu_close(int handback_stock, uint32_t swallow_keys)
     g_nm_tp_arm = 0u;
     g_nm_tp_drag = 0u;
     g_nm_auto_open_req = 0u;
+    g_nm_rail_pre_ticks = 0u;
+    g_nm_rail_pre_tries = 0u;
+    g_nm_handoff_active = 0u;
+    g_nm_handoff_phase  = 0u;
+    g_nm_handoff_key    = 0u;
 
     if (swallow_keys) {
         g_nm_swallow |= swallow_keys;
@@ -1985,8 +2091,12 @@ int gx9_natmenu_tick(uint32_t *key_status, uint32_t keys, uint32_t rising)
 {
     /* Replay synthetic K_FN2 pulse to close underlying stock menu when exiting to Live View */
     if (g_nm_pulse_ticks > 0u) {
-        if (key_status) *key_status |= g_nm_pulse_key;
-        g_nm_pulse_ticks--;
+        if (g_nm_pulse_key != K_FN2 && !gx9_stock_menu_ram_open()) {
+            g_nm_pulse_ticks = 0u;
+        } else {
+            if (key_status) *key_status |= g_nm_pulse_key;
+            g_nm_pulse_ticks--;
+        }
     }
 
     /* Swallow held close key until physically released */
@@ -2086,6 +2196,11 @@ int gx9_natmenu_tick(uint32_t *key_status, uint32_t keys, uint32_t rising)
         g_nm_peek = 0u;
         g_nm_ov = NM_OV_NONE;
         g_nm_depth = 0;
+        g_nm_rail_pre_ticks = 0u;
+        g_nm_rail_pre_tries = 0u;
+        g_nm_handoff_active = 0u;
+        g_nm_handoff_phase  = 0u;
+        g_nm_handoff_key    = 0u;
         volatile nova_io_mbox_t *io_s = (volatile nova_io_mbox_t *)NOVA_IO_MBOX_PA;
         io_s->nova_osd_pa = 0u;
         gx9_natmenu_commit_plane6_hw(gx9_natmenu_stock_osd_pa());
@@ -2132,56 +2247,101 @@ int gx9_natmenu_tick(uint32_t *key_status, uint32_t keys, uint32_t rising)
 
     int dstep = nm_read_dials(key_status, 1);
 
-    /* Left Rail Focus (NM_F_RAIL): UP/DOWN hands cleanly back to stock tabs 5 (▶) / 0 (📷)! */
-    if (g_nm_focus == NM_F_RAIL && g_nm_ov == NM_OV_NONE) {
-        if ((rising & K_UP) || dstep < 0) {
-            uint8_t stab = g_nm_over_stock ? *(volatile uint8_t *)GX9_STMENU_TAB_PA : 0xffu;
-            int play_en = g_nm_over_stock ? gx9_stock_play_tab_enabled(gx9_natmenu_stock_osd_pa()) : 1;
-            uint8_t bot_tab = play_en ? 3u : 21u;
-            /* When stock is NOT at tab 0 (e.g. already at bottom tab Playback ▶ = 3 or MyMenu = 21),
-             * MUST arm g_nm_swallow = K_UP across ALL ticks of this physical button tap until release!
-             * Otherwise on tick 2 (10ms later, finger still down), stock sees a fresh K_UP rising edge
-             * and immediately steps Playback ▶ (3) -> MyMenu 👤⭐️ (21), skipping Playback ▶! */
-            uint32_t sw = (stab != 0u && stab != 0xffu && (keys & K_UP)) ? K_UP : 0u;
-            gx9_natmenu_close(1, sw);
-            if (g_nm_over_stock || stab != 0xffu) {
-                if (stab != 0u) {
-                    if (key_status) *key_status &= ~K_UP;
-                    /* If NOVA was auto-opened over MyMenu (21) while Play (3) is enabled on rail, step 21 -> 3 */
-                    if (play_en && stab == 21u && *(volatile uint8_t *)GX9_STMENU_INLIST_PA == 0u) {
-                        g_nm_pulse_key = K_DOWN;
-                        g_nm_pulse_ticks = 4u;
-                    }
-                } else if (!(rising & K_UP)) {
-                    g_nm_pulse_key = K_UP;
-                    g_nm_pulse_ticks = 5u;
-                }
-            }
-            (void)bot_tab;
+    /* Non-blocking stock-rail alignment handoff: keeps NOVA steady on Plane 6 while pulsing
+     * K_LEFT (to exit 2nd/3rd-level right list) and shortest-path K_UP/K_DOWN until underlying
+     * stock lands on (Left Root Rail INLIST==0, STATE==27, target_tab), then flips atomically! */
+    if (g_nm_handoff_active) {
+        if (rising & K_FN2) {
+            g_nm_handoff_active = 0u;
+            gx9_natmenu_close(0, K_FN2);
             return 1;
         }
-        if ((rising & K_DOWN) || dstep > 0) {
-            uint8_t stab = g_nm_over_stock ? *(volatile uint8_t *)GX9_STMENU_TAB_PA : 0xffu;
-            /* Symmetric: when stock is already at top tab (stab == 0, entered via UP from Rec 📷),
-             * swallow K_DOWN across ALL ticks until finger release so tick 2+ never skips 📷 -> 🎥! */
-            uint32_t sw = (stab == 0u && (keys & K_DOWN)) ? K_DOWN : 0u;
-            gx9_natmenu_close(1, sw);
-            if (stab != 0xffu) {
-                if (stab == 0u) {
-                    if (key_status) *key_status &= ~K_DOWN;
-                } else if (stab == 9u && *(volatile uint8_t *)GX9_STMENU_INLIST_PA == 0u) {
-                    if (key_status) *key_status &= ~K_DOWN;
-                    g_nm_swallow |= (keys & K_DOWN);
-                    g_nm_pulse_key = K_UP;
-                    g_nm_pulse_ticks = 4u;
-                } else if (!(rising & K_DOWN)) {
-                    g_nm_pulse_key = K_DOWN;
-                    g_nm_pulse_ticks = 5u;
+        if (rising & (K_RIGHT | K_MENU)) {
+            g_nm_handoff_active = 0u;
+            g_nm_handoff_phase = 0u;
+            g_nm_handoff_key = 0u;
+            g_nm_focus = NM_F_CAT;
+            g_need_redraw = 1u;
+        } else {
+            int play_en = gx9_stock_play_tab_enabled(gx9_natmenu_stock_osd_pa());
+            uint32_t synth_key = 0u;
+
+            if (g_nm_handoff_phase > 0u) {
+                /* phase 5,4,3 = hold synthetic key (30ms); phase 2,1 = guaranteed 0u release gap (20ms) */
+                if (g_nm_handoff_phase >= 3u) {
+                    synth_key = g_nm_handoff_key;
+                }
+                g_nm_handoff_phase--;
+            } else {
+                uint32_t need = nm_stock_next_step_key(g_nm_handoff_target, play_en);
+                if (need == 0u || g_nm_handoff_budget == 0u) {
+                    g_nm_handoff_active = 0u;
+                    gx9_natmenu_close(1, g_nm_swallow);
+                    return 1;
+                }
+                g_nm_handoff_key = need;
+                g_nm_handoff_phase = 4u; /* current tick + 2 more ticks = 30ms press, then 20ms release */
+                synth_key = need;
+            }
+
+            if (g_nm_handoff_budget > 0u) {
+                g_nm_handoff_budget--;
+            }
+            *(volatile uint32_t *)0x05ECAC90u = 0u;
+            if (key_status) {
+                *key_status &= ~(K_UP | K_DOWN | K_LEFT | K_RIGHT |
+                                 K_MENU | K_FN2 | K_DISP | GX9_KEY_FN);
+                *key_status |= synth_key;
+            }
+            return 1;
+        }
+    }
+
+    /* Left Rail Focus (NM_F_RAIL): UP/DOWN hands cleanly back to stock bottom tab (▶/👤⭐) or top tab (📷)! */
+    if (g_nm_focus == NM_F_RAIL && g_nm_ov == NM_OV_NONE) {
+        if ((rising & K_UP) || dstep < 0 || (rising & K_DOWN) || dstep > 0) {
+            int go_up = ((rising & K_UP) || dstep < 0) ? 1 : 0;
+            uint32_t phys_dir = go_up ? K_UP : K_DOWN;
+            uint32_t sw = (keys & phys_dir);
+            if (!g_nm_over_stock) {
+                gx9_natmenu_close(0, sw);
+                return 1;
+            }
+            int play_en = gx9_stock_play_tab_enabled(gx9_natmenu_stock_osd_pa());
+            uint8_t target_tab = go_up ? (play_en ? 3u : 21u) : 0u;
+
+            /* Fast 0-ms path when underlying stock is already on the Left Root Rail at target_tab
+             * and no background K_LEFT pulse is mid-press */
+            if (g_nm_rail_pre_ticks < 3u && nm_stock_next_step_key(target_tab, play_en) == 0u) {
+                if (key_status) *key_status &= ~phys_dir;
+                *(volatile uint32_t *)0x05ECAC90u = 0u;
+                gx9_natmenu_close(1, sw);
+                return 1;
+            }
+
+            /* Otherwise hold NOVA frame cleanly and drive underlying stock to (Rail, target_tab) */
+            int was_pre_held = (g_nm_rail_pre_ticks >= 3u);
+            g_nm_swallow |= sw;
+            g_nm_rail_pre_ticks = 0u;
+            g_nm_handoff_target = target_tab;
+            g_nm_handoff_budget = 64u;
+            g_nm_handoff_key    = nm_stock_next_step_key(target_tab, play_en);
+            g_nm_handoff_phase  = was_pre_held ? 2u : 5u;
+            g_nm_handoff_active = 1u;
+            *(volatile uint32_t *)0x05ECAC90u = 0u;
+            if (key_status) {
+                *key_status &= ~(K_UP | K_DOWN | K_LEFT | K_RIGHT |
+                                 K_MENU | K_FN2 | K_DISP | GX9_KEY_FN);
+                if (g_nm_handoff_phase == 5u) {
+                    *key_status |= g_nm_handoff_key;
+                    g_nm_handoff_phase = 4u;
                 }
             }
             return 1;
         }
         if (rising & (K_RIGHT | K_MENU)) {
+            g_nm_rail_pre_ticks = 0u;
+            g_nm_rail_pre_tries = 0u;
             g_nm_focus = NM_F_CAT;
             g_need_redraw = 1u;
         } else if (rising & K_FN2) {
@@ -2189,11 +2349,33 @@ int gx9_natmenu_tick(uint32_t *key_status, uint32_t keys, uint32_t rising)
             return 1;
         }
 
+        /* Proactive background pre-exit: while user rests on NOVA's Left Rail (NM_F_RAIL),
+         * silently pulse K_LEFT to exit underlying stock's 2nd/3rd-level right list back to
+         * stock Left Root Rail (INLIST==0, STATE==27) so subsequent UP/DOWN is near-instant! */
+        uint32_t bg_left = 0u;
+        if (g_nm_over_stock && g_nm_focus == NM_F_RAIL && !(keys & K_LEFT)) {
+            if (gx9_stock_menu_on_rail()) {
+                g_nm_rail_pre_ticks = 0u;
+                g_nm_rail_pre_tries = 0u;
+            } else if (gx9_stock_menu_ram_open()) {
+                if (g_nm_rail_pre_ticks > 0u) {
+                    if (g_nm_rail_pre_ticks >= 3u) bg_left = K_LEFT;
+                    g_nm_rail_pre_ticks--;
+                } else if (g_nm_rail_pre_tries < 4u) {
+                    g_nm_rail_pre_tries++;
+                    g_nm_rail_pre_ticks = 5u; /* ticks 5,4,3 = press K_LEFT; ticks 2,1 = release */
+                    bg_left = K_LEFT;
+                    g_nm_rail_pre_ticks--;
+                }
+            }
+        }
+
+        *(volatile uint32_t *)0x05ECAC90u = 0u;
         if (key_status) {
             *key_status &= ~(K_UP | K_DOWN | K_LEFT | K_RIGHT |
                              K_MENU | K_FN2 | K_DISP | GX9_KEY_FN);
+            *key_status |= bg_left;
         }
-        *(volatile uint32_t *)0x05ECAC90u = 0u;
         return 1;
     }
 
@@ -2275,6 +2457,8 @@ int gx9_natmenu_tick(uint32_t *key_status, uint32_t keys, uint32_t rising)
         } else if (rising & K_LEFT) {
             if (g_nm_over_stock) {
                 g_nm_focus = NM_F_RAIL;
+                g_nm_rail_pre_ticks = 0u;
+                g_nm_rail_pre_tries = 0u;
                 g_need_redraw = 1u;
             }
         } else if (rising & K_FN2) {
@@ -2848,7 +3032,7 @@ static void nm_draw_overlays_osd(void)
 
         /* Row 1: NOVA Firmware in Panasonic 2px orange badge frame */
         nm_text_fit_bg(84, 114, tr("NOVA 固件"), NM_O_TEXT, NM_O_BG, 340);
-        const char *v_nova = "Ver.1.0.2A";
+        const char *v_nova = "Ver.1.0.2C";
         int wn = nm_text_w(v_nova) + 34;
         nm_osd_rframe(776 - wn, 108, wn, 48, 3, NM_O_AMBER);
         nm_text_c_bg(776 - wn / 2, 114, v_nova, NM_O_TEXT, NM_O_BG);

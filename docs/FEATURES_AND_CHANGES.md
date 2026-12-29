@@ -2,12 +2,12 @@
 
 **English** | [简体中文](zh/FEATURES_AND_CHANGES.md)
 
-This document lists **every feature present in `gx9-nova`** (covering both the latest **`v1.0.2A` 6-Category Native Stock-Menu Fusion Edition** and the classic **`v1.0.2` 7-Tab Card Edition**), followed by a complete record of **every feature removed, simplified, or renamed compared to upstream GX80/GX85 NOVA**.
+This document lists **every feature present in `gx9-nova`** (covering both the latest **`v1.0.2C` / `v1.0.2A` 6-Category Native Stock-Menu Fusion Edition** and the classic **`v1.0.2` 7-Tab Card Edition**), followed by a complete record of **every feature removed, simplified, or renamed compared to upstream GX80/GX85 NOVA**.
 
 > [!TIP]
-> **`v1.0.2A` (Native Stock-Menu Fusion Edition) Hierarchy & Slimming Summary**:
-> - `v1.0.2A` retains 100% of the 24 GX9-exclusive imaging & stabilization features below while reorganizing them directly inside Panasonic's stock `MENU` (7th root icon **`✨`**) into **6 high-cohesion categories** (`Colour & Film`, `Tone & Grain`, `Video & Bitrate`, `Exposure & Shutter`, `Viewfinder & Display`, `Operation & System`);
-> - Strips `~360 KB` of legacy card UI code, 3D physical canister textures, and 197 KB of unused fonts/icons, and retires the redundant **`Open NOVA with`** and **`Touch control`** menu rows (both dual entry and full touch/drag remain permanently active). See **[NATIVE_MENU_1.0.2A.md](NATIVE_MENU_1.0.2A.md)** for the full 6-category map and 14 simulator screenshots.
+> **`v1.0.2C` / `v1.0.2A` (Native Stock-Menu Fusion + Live Waveform Edition) Hierarchy & Slimming Summary**:
+> - `v1.0.2C` retains 100% of the GX9-exclusive imaging & stabilization features below — **and adds the 25th GX9-exclusive feature, Touch-Draggable Live Luminance Waveform (`Viewfinder & Display → Live Waveform`)** — while organizing everything directly inside Panasonic's stock `MENU` (7th root icon **`✨`**) into **6 high-cohesion categories** (`Colour & Film`, `Tone & Grain`, `Video & Bitrate`, `Exposure & Shutter`, `Viewfinder & Display`, `Operation & System`);
+> - Strips `~360 KB` of legacy card UI code, 3D physical canister textures, and 197 KB of unused fonts/icons, and retires the redundant **`Open NOVA with`** and **`Touch control`** menu rows (both dual entry and full touch/drag remain permanently active). See **[NATIVE_MENU_1.0.2A.md](NATIVE_MENU_1.0.2A.md)** for the full 6-category map and 18 simulator screenshots.
 
 ---
 
@@ -68,11 +68,12 @@ This document lists **every feature present in `gx9-nova`** (covering both the l
 | **电池电量显示 (Battery Readout)** ★ | Choice | **GX9 Exclusive**: Top-right Live View capsule (`Off / Percent (%) / % + Voltage`) calibrated from live battery ADC (`0x7F030014`) with 2S Li-ion curve. |
 | **极简水平仪 (Clean level gauge)** ★ | Toggle | **GX9 Exclusive**: Signature-verified `postboot1` halfword patch removing black boxes behind the native level gauge. |
 | **直方图半高 (Compact histogram)** ★ | Toggle | **GX9 Exclusive**: Signature-verified `postboot1` halfword patch shrinking the native live histogram to half height. |
+| **实时波形图 (Live Waveform)** ★ | Toggle | **GX9 Exclusive (NEW in V1.0.2C, `Viewfinder & Display`)**: Zero-frame-drop `144×80` IRE luminance waveform sampled from Venus Engine's `48×36` spatial metering grid (`0x05EC5F78`) + live Display Pipe curve / NOVA 3D LUT / Digital ND dimming; independent of Stock Histogram ON/OFF, `60+ fps` touch-draggable with Amber-Yellow selection border & `[DISP.]`/double-tap reset, automatic Rear LCD `(658, 314)` ↔ Rangefinder LVF `(954, 524)` mapping with High-DDR save-under (`0x1B6A0000`), EVF Touchpad-AF pass-through, and `650 ms` pre-EVF nose/cheek rollback. |
 
 ### 5. Interface (`界面`)
 | Menu Item | Type | Description |
 |---|---|---|
-| **Language** | Choice | Simplified to **`简体中文` / `English`** (keeps CJK glyph store resident in both modes so all 24 GX9-exclusive labels never render `?`). |
+| **Language** | Choice | Simplified to **`简体中文` / `English`** (keeps CJK glyph store resident in both modes so all 25 GX9-exclusive labels never render `?`). |
 | **Accent colour** | Choice | `Lumix yellow / Leica red / Teal / Mono`. |
 | **Open NOVA with** | Choice | `Hold MENU / Hold DISP. / Hold Fn1` (short press keeps normal camera function). |
 | **Status chip in live view** | Toggle | Shows compact active look / LUT chip at top center in Live View. |
@@ -95,7 +96,7 @@ This document lists **every feature present in `gx9-nova`** (covering both the l
 ### 7. About (`关于`)
 | Menu Item | Value | Description |
 |---|---|---|
-| **NOVA** | `GX9 V1.0.2` | RAM-only SD card payload; battery pull clears RAM completely. |
+| **NOVA** | `Ver.1.0.2C` (`GX9 V1.0.2`) | RAM-only SD card payload; battery pull clears RAM completely. |
 | **Firmware** | `DC-GX9 V1.5` | Target Panasonic firmware version. |
 | **Shutter count** | Live integer | Reads GX9's real hardware shutter counter from EEPROM (`0x03EB5A04`). |
 | **电池电量 (Battery)** ★ | Live `% + V` | Real-time battery percentage & 2-decimal voltage (`0x7F030014`, also shown in NOVA top bar). |
@@ -128,4 +129,4 @@ To ensure 100% reliability on real DC-GX9 V1.5 hardware and eliminate every non-
 2. **Cinelike D / V in Photo Style (`Looks`)** → Renamed to **`Cinelike D 平坦曲线`** (`Cinelike D Flat Curve`), moved under `Looks`, and switched from `native_changed` to `look_changed` so it honestly reflects applying the Cinelike D curve in NOVA (with an embedded 7-size RLE glyph for `坦` `U+5766` inside `GX9LDR.BIN` so it never displays `?`).
 3. **4K 24p (`Video`)**: Simplified from 4 redundant options (`Off / 24.00p crop / 23.98p full width / 24.00p full width`) to **`Off` / `True 24.00p`** (`关闭 / 真 24.00p`), matching the two distinct behaviors actually implemented on GX9.
 4. **Language (`Interface`)**: Simplified from 20 entries (where 18 required an absent `NOVALANG.BIN`) to **`简体中文` / `English`**, while keeping the Chinese glyph store resident in RAM so switching to English never turns GX9 Chinese labels into `????`.
-5. **About → Firmware & Version (`About`)**: Replaced hardcoded GX80 strings (`"1.2 + loader v6"` / `"slim 1"`) with **`"DC-GX9 V1.5"`** and **`"GX9 V1.0.2"`**.
+5. **About → Firmware & Version (`About`)**: Replaced hardcoded GX80 strings (`"1.2 + loader v6"` / `"slim 1"`) with **`"DC-GX9 V1.5"`** and **`"Ver.1.0.2C"`** (`"GX9 V1.0.2"` in classic card UI).

@@ -4,8 +4,21 @@
 
 ## What's New / Changelog (Newest First)
 
-### `v1.0.2A` (2026-12-26 · Latest · Native Stock-Menu Fusion Edition) — Fused as Panasonic `MENU` 7th Root Tab `✨`, `~360 KB` Slimmer & `60 Hz` VBlank Smoothness
-- **Download**: **[GitHub Release `v1.0.2A`](https://github.com/qfpr/gx9-nova/releases/tag/v1.0.2A)** · **Full Deep-Dive Guide (14 Simulator Screenshots + Byte-Level Slimming + UX Changelog)**: **[docs/NATIVE_MENU_1.0.2A.md](docs/NATIVE_MENU_1.0.2A.md)**
+### `v1.0.2C` (2026-12-29 · Latest · Native Stock-Menu Fusion + Live Waveform Edition) — Touch-Draggable Live Luminance Waveform (LCD & Rangefinder LVF) + Left-Rail Navigation Fix
+- **Download**: **[GitHub Release `v1.0.2C`](https://github.com/qfpr/gx9-nova/releases/tag/v1.0.2C)** · **Full Deep-Dive Guide (18 Simulator Screenshots + Live Waveform + Byte-Level Slimming)**: **[docs/NATIVE_MENU_1.0.2A.md](docs/NATIVE_MENU_1.0.2A.md)**
+- **New Feature (#25 GX9 Exclusive) — Touch-Draggable Lumix-Native Live Luminance Waveform (`MENU → ✨ → Viewfinder & Display → Live Waveform`: `OFF / ON`)**:
+  - **Zero-Frame-Drop Hardware `48×36` Spatial Grid + Real-Time Grading Tracking**: Read-only sampling of Venus Engine's native `48×36` (`1,728`-zone) spatial metering grid (`0x05EC5F78`, auto-cropped to active `4:3 / 3:2 / 16:9 / 1:1` aspect ratio @ `0x06138470`) — **zero CPU YUV frame scanning, 0% Live-View frame drop** — evaluated live through the Venus Display Pipe 28-segment tone curve (`gx9_ip_push_hook`, `type == 0`), active NOVA Film Look, `Cinelike D / V`, Tone Tuner, 9×9×9 hardware 3D LUT, B&W Optical Filter, and Digital ND preview dimming across **`144` horizontal columns × `80` IRE rows** (`0 / 25 / 50 / 75 / 100%` IRE graticule).
+  - **1:1 Stock-Histogram Visual Style & Independent `[DISP.]` Tracking**: Right-angled `158×92 px` semi-transparent smoked-black monitor (`2 px` `RGB(100,100,100)` gray border when idle, Panasonic Amber-Yellow `RGB(255,192,0)` border when touched); **works 100% independently whether Panasonic's stock Histogram is `ON` or `OFF`**, automatically following Shooting OSD `g_disp_mode` (`0x07FD8226`: visible on Normal OSD & Level+OSD, auto-hidden on Clean LV, Control Panel, Monitor Off, `Q.Menu`, Auto-Review, Playback, and Menus).
+  - **`60+ fps` Touch-Drag Repositioning & `[DISP.]` / Double-Tap Snap Reset**: Press and drag anywhere inside the waveform on the rear LCD (`x=24..658, y=48..326`, freeing `EVM Pool 0x44` blocks so Touch-AF never misfires); while the yellow border is lit (`~1.5 s`), press **`[DISP.]`** (or double-tap) to snap back to default lower-right `(658, 314)` without cycling the `DISP.` screen, persisted to `A:\GX9NM.CFG` & `A:\GX9BOOT.BIN`.
+  - **Dual-Canvas Rear LCD (`864×480`) ↔ Rangefinder LVF (`1280×720`) Auto-Mapping & Cheek/Nose Guard**: Reads live AVIO Plane-6 descriptors (`0x05F8D890` / `0x05F8D9A0`) to map `(658, 314)` on LCD automatically to lower-right **`(954, 524)`** inside the `1280×720` rangefinder LVF `4:3` frame with a pixel-exact 2-slot High-DDR save-under compositor (`0x1B6A0000` preserving AF boxes & Level Gauge ticks), releases 100% of rear-LCD touches for **EVF Touchpad AF**, and rolls back accidental nose/cheek swipes occurring within `650 ms` before eye-sensor switchover.
+- **Bug Fix — Closed-Loop Left-Rail `◀` + `▲/▼` Root-Tab Handoff**:
+  - Proactively exits underlying stock's 2nd-level item list while resting on NOVA's Left Root Rail (`✨`) and verifies stock RAM state (`INLIST @ 0x07FD497C == 0 && STATE @ 0x07FD4976 == 27 && TAB @ 0x07FD4975 == target`) before releasing Plane 6 — eliminating the `v1.0.2A` bug where pressing `◀` onto `✨` then `▲` after a position-memory re-entry skipped `Playback (▶)` and auto-entered `My Menu Setting`.
+- **Upgrading from `v1.0.1 / v1.0.2 / v1.0.2A`**: Overwrite **`GX9LDR.BIN`** (`1,368,660` bytes, `sha256: 1543eca82815329645b7d9da6a63f3bb677b8a3ca046067cc8cc08571df4255a`) on your SD card root (keep `NOVAZH.BIN` and `NOVALUTS.BIN`), **remove the battery for 5–10 seconds while `OFF`** to clear previous DRAM self-refresh state (V2 permanent SD base users then simply power ON with no PC/phone needed), and verify **`NOVA Firmware [Ver.1.0.2C]`** under `MENU → ✨ → Operation & System → Version & Body Info`.
+
+<details>
+<summary><strong><code>v1.0.2A</code> (2026-12-26 · Native Stock-Menu Fusion Edition) — Fused as Panasonic <code>MENU</code> 7th Root Tab <code>✨</code>, <code>~360 KB</code> Slimmer & <code>60 Hz</code> VBlank Smoothness</strong></summary>
+
+- **Download**: **[GitHub Release `v1.0.2A`](https://github.com/qfpr/gx9-nova/releases/tag/v1.0.2A)** · **Full Deep-Dive Guide (18 Simulator Screenshots + Byte-Level Slimming + UX Changelog)**: **[docs/NATIVE_MENU_1.0.2A.md](docs/NATIVE_MENU_1.0.2A.md)**
 - **Native Integration into Panasonic's Stock Menu (7th Left-Rail Root Tab `✨`)**:
   - Replaces the standalone card launcher home screen with **direct fusion inside Panasonic's stock `MENU` as the 7th root icon `✨`** below Playback (`▶`) — scrolling onto or tapping `✨` **immediately expands NOVA's 6 second-level categories** in 1:1 native Lumix UI style.
   - **1:1 Pixel-Calibrated Factory Font & Icons**: Self-contained `34 px` anti-aliased CJK+ASCII menu font + bilinear / 4× supersampled icons matching genuine stock GX9 pixel metrics (`46×37 px` rail `✨`, `41–48 × 36–38 px` category icons, `34×33 px` leading `▶` triangles), paired with **`A:\GX9NM.CFG` zero-flash position memory** (plus Hold `MENU` ~0.55 s direct entry and Hold `AF/AE LOCK` ~0.4 s Smoked-Glass Quick Floating Card).
@@ -21,8 +34,8 @@
   - Replaces 3D canister preview with a **fast text list** matching `▶ Live LUT`; flattens `▶ Film Recipes` into a **1-tap list** (3-way mutually exclusive with Look & Live LUT); prunes redundant `Open NOVA with` and `Touch control` rows (both dual entry and full touch/drag are always active); upgrades `USB Mode`, `Half-Press Shake HUD`, and `Gyro Valley Shutter` to **native Panasonic `IT_CHOICE` popups**; adds **parent → child linked dimming** and factory-style **`Version & Body Info [Ver.1.0.2A]`**.
 - **Seamless Always-On Bluetooth, Remote Wakeup & Wi-Fi Auto-Recovery (`WFGD v1.0.5`, 2026-12-27 Refresh)**:
   - Relocates 100% of NOVA dynamic buffers (`NM_GCACHE`, `NOVALUTS`, `GEN_STRM`, `LEASE`, `NOVAZH`, `HUD 0/1`, `NOVA_FB 0/1`) into unused High DDR (`0x0AC00000..0x0BB53FFF`, below stock Pool 1 `0x0BC00000`) and redirects V2 `loader_stub_perm`'s `NCRS` sentinel in RAM from `0x11517FE0` to `0x14761FF0` — **zero interference with Core-3 Linux (`0x00200000..0x03DFFFFF`) during always-on Bluetooth (`蓝牙 ON`), BLE shutter remote, GPS geotagging, and `Reset Network Settings` (`< 1.2 s`)**;
-  - Adds earliest `NetMW_DrvOpen` pre-hook (`0x0417A8CC`), Bluetooth `Remote Wakeup` / sleep (`top_state` `{7, 8, 9}`) & soft power-off (`0x05EC70CC`) instant 100% stock restoration, and a post-Wi-Fi Core-3 Linux Bluetooth-reboot readiness gate (`ebeb = 1/1/x/4` + `1.5 s` Live-View settle) for automatic SD hot-reload after exiting Wi-Fi or waking from BLE standby, alongside **true 4-core (`-smp 4`) QEMU** support.
-- **Upgrading from `v1.0.1 / v1.0.2`**: Simply overwrite **`GX9LDR.BIN`** (`1,349,204` bytes, `sha256: 0c42ba363fc253075d2afe095ff04d012ae765c9d0db3162506e07be3c490d33`) on your SD card root (keep `NOVAZH.BIN` and `NOVALUTS.BIN`), **remove the battery for 5–10 seconds while `OFF`** (not needed if using V2 permanent SD bootloader), and boot to enjoy `MENU → ✨` *(classic card UI remains available anytime as `v1.0.2` below)*.
+  - Adds earliest `NetMW_DrvOpen` pre-hook (`0x0417A8CC`), Bluetooth `Remote Wakeup` / sleep (`top_state` `{7, 8, 9}`) & soft power-off (`0x05EC70CC`) instant 100% stock restoration, and a post-Wi-Fi Core-3 Linux Bluetooth-reboot readiness gate (`ebeb = 1/1/x/4` + `1.5 s` Live-View settle) for automatic SD hot-reload after exiting Wi-Fi or waking from BLE standby, alongside **true 4-core (`-smp 4`) QEMU** support (`GX9LDR.BIN`: `1,349,204` bytes, `sha256: 0c42ba363fc253075d2afe095ff04d012ae765c9d0db3162506e07be3c490d33`).
+</details>
 
 <details>
 <summary><strong><code>v1.0.2</code> (2026-12-25 · Classic Standalone Card UI Edition) — Half-Press Shake HUD, Gyro Valley Shutter, Live-View USB Service Mode & Touch-Pool Fix</strong></summary>
@@ -86,7 +99,15 @@
 
 ## Screenshots (Captured Directly from the GX9 QEMU Hardware Emulator)
 
-### `v1.0.2A` Native Stock-Menu Fusion Edition (Latest)
+### `v1.0.2C` / `v1.0.2A` Native Stock-Menu Fusion + Live Waveform Edition (Latest)
+
+| `Viewfinder & Display → Live Waveform` (`v1.0.2C` `NEW`) | Live Luminance Waveform on Shooting OSD (Works Even When Stock Histogram is OFF) |
+|---|---|
+| ![Live Waveform Menu Item](docs/images/33_v102c_menu_waveform.png) | ![Live View Semi-Transparent Waveform](docs/images/34_v102c_liveview_waveform.png) |
+
+| `60+ fps` Touch-Drag Repositioning (Lumix Amber-Yellow Selection Border + `[DISP.]` Reset) | Factory Pure-Black `Version & Body Info [Ver.1.0.2C]` Screen |
+|---|---|
+| ![Touch Dragging Live Waveform](docs/images/35_v102c_waveform_touch_drag.png) | ![Version & Body Info Ver.1.0.2C](docs/images/36_v102c_version_body_info.png) |
 
 | Stock Panasonic `MENU` with 7th Root Tab `✨` on Left Rail | Selecting `✨` Directly Expands 6 Categories (Zero Right-Side `ON`, 1:1 Stock Font/Icons) |
 |---|---|
@@ -96,11 +117,7 @@
 |---|---|
 | ![Colour & Film Single Page](docs/images/22_v102a_cat0_colour_film.png) | ![Flattened Film Recipes](docs/images/24_v102a_recipes_flat.png) |
 
-| Native Panasonic Vertical Choice Popup (`Gyro Valley Shutter`) | Factory Pure-Black `Version & Body Info [Ver.1.0.2A]` Screen |
-|---|---|
-| ![Panasonic Vertical Choice Popup](docs/images/27_v102a_expo_choice_popup.png) | ![Version & Body Info Ver.1.0.2A](docs/images/32_v102a_version_body_info.png) |
-
-> See all **14 high-resolution `v1.0.2A` simulator screenshots** (all 6 categories, direct text film list, horizontal slider popup, USB popup, and 100% English mode) in **[docs/NATIVE_MENU_1.0.2A.md](docs/NATIVE_MENU_1.0.2A.md)**.
+> See all **18 high-resolution `v1.0.2C` / `v1.0.2A` simulator screenshots** (Live Waveform menu/HUD/touch-drag, all 6 categories, direct text film list, horizontal slider popup, choice popups, and 100% English mode) in **[docs/NATIVE_MENU_1.0.2A.md](docs/NATIVE_MENU_1.0.2A.md)**.
 
 ### Live-View HUDs, Quick Floating Card & Classic Standalone Card UI (`v1.0.0 – v1.0.2`)
 
@@ -162,7 +179,7 @@
 
 | Document | Description |
 |---|---|
-| **[docs/NATIVE_MENU_1.0.2A.md](docs/NATIVE_MENU_1.0.2A.md)** | **NEW (V1.0.2A): Native Stock-Menu Fusion Edition deep dive — 14 simulator screenshots, `~360 KB` slimming breakdown, `60 Hz` VBlank AVIO architecture, and full 6-category UX changelog** |
+| **[docs/NATIVE_MENU_1.0.2A.md](docs/NATIVE_MENU_1.0.2A.md)** | **NEW (V1.0.2C / V1.0.2A): Native Stock-Menu Fusion + Touch-Draggable Live Waveform deep dive — 18 simulator screenshots, LCD ↔ Rangefinder LVF waveform architecture, Left-Rail navigation fix, `~360 KB` slimming & `60 Hz` VBlank AVIO** |
 | **[docs/STEADY_AND_USB_SERVICE.md](docs/STEADY_AND_USB_SERVICE.md)** | **NEW (V1.0.2): Half-Press Shake HUD, Gyro Valley Shutter, Live-View USB Service Mode & RTOS Touch-Pool Fix deep dive** |
 | **[docs/DIGITAL_ND.md](docs/DIGITAL_ND.md)** | **NEW (V1.0.1): Complete Digital ND (`ND2–ND8`) guide — step-by-step usage, golden `1/15s–1/50s` waterfall settings, physical limitations, and 17-iteration reverse-engineering deep dive** |
 | **[perm_installer/README.md](perm_installer/README.md)** | **Optional Advanced: Permanent SD-Card Auto-Boot Base (Clean-Room BYOF V2) — auto-boot across battery swaps without PC/phone, 4 hardware failsafes, 1-step PC-free 100% factory stock uninstall & [Safety Architecture](perm_installer/docs/ARCHITECTURE_AND_SAFETY.md)** |
@@ -178,7 +195,7 @@
 
 > [!IMPORTANT]
 > **Two Essential Everyday Shortcuts:**
-> - **Press `MENU` → select the 7th root icon `✨`, OR long-press `MENU/SET` (~0.55 s) in Live View**: Open the **NOVA menu** (`v1.0.2A` fuses directly into Panasonic's stock `MENU` with automatic position memory; `v1.0.2` classic card UI opens via Hold `MENU/SET` ~0.6 s).
+> - **Press `MENU` → select the 7th root icon `✨`, OR long-press `MENU/SET` (~0.55 s) in Live View**: Open the **NOVA menu** (`v1.0.2C` / `v1.0.2A` fuses directly into Panasonic's stock `MENU` with automatic position memory; `v1.0.2` classic card UI opens via Hold `MENU/SET` ~0.6 s).
 > - **Long-press `AF/AE LOCK` (~0.4 s)**: Open the **Live-View Smoked-Glass Quick Film / LUT Floating Card** on the left without leaving Live View (short press replays native `AF/AE LOCK`; hold `G` in the QEMU emulator).
 
 ### 1. Live-View Quick Film / LUT Floating Card Shortcuts
@@ -209,6 +226,7 @@
 
 | Button Combination | Function |
 |---|---|
+| **Drag Live Waveform · `[DISP.]` / Double-tap** | **Reposition or Reset Live Luminance Waveform** *(enable in `Viewfinder & Display → Live Waveform`, V1.0.2C)*: drag anywhere on rear LCD; while yellow border is lit (`~1.5 s`), press `[DISP.]` or double-tap to snap back to default `(658, 314)` |
 | **Hold `DISP.` or `Fn1` (`≥ 0.28 s`)** | **Instant Before / After Comparison** *(enable in `Looks → Before/After`)*: bypasses all LUTs/colour/grain/WB while held; short press keeps stock button function |
 | **Long-press NOVA open key** *(while locked)* | Unlock **Tripod / Timelapse Screen & Key Lock** (shutter & record remain active while locked) |
 | **Hold `DISP.` during stub load** | **Safe Mode Skip**: skips loading `GX9LDR.BIN` on boot |
@@ -228,7 +246,7 @@
 - **Exposure Tools**: Exposure Compensation in `M` mode (with Auto ISO), Auto-ISO min/max limits & minimum shutter speed, per-metering Exposure Offset (`±1 EV`)
 - **Overlays & Interface**: Cinema & social Frame Guides (`2.39:1` through `9:16` + `3:4`), outside dimming, Safe Area, Red Night Mode (LCD & EVF AVIO matrix), native capacitive touchscreen interception, real hardware shutter count (`0x03EB5A04`), Simplified Chinese & English UI
 
-### GX9-Exclusive Additions (24 Features in `gx9-nova` V1.0.2)
+### GX9-Exclusive Additions (25 Features in `gx9-nova` V1.0.2C)
 1. **Open Gate 4:3 30p Video (`3328×2496` 100 Mbps MP4 + AAC)**: Minimal 9-site native Mode-4 pipeline (`Approach A`); activates automatically in MP4 4K 30p and restores cleanly when switching to 4K 24p or 4K Photo (**⚠️ Turn this Off for everyday still photography — see the Important Note below**).
 2. **V-Log L View Assist**: Displays a Panasonic V-709 monitoring curve on Live View while recording pure flat V-Log L.
 3. **Organic IQ**: Proportionally attenuates all 8 Venus Engine edge-sharpening bands + NR (`Light 50%` / `Cinema 20%` / `Zero Sharpening & NR Off`) to eliminate digital halos.
@@ -253,6 +271,7 @@
 22. **Half-Press Shake HUD (`Tools → Half-Press Shake HUD`: `Standard / Relaxed / Sensitive / Off`, *NEW in V1.0.2*)**: 100% read-only 3-axis gyro ring (`0x05FA2E60`) + focal-length normalized (`0x063501B4`, `25 mm` split-cap fallback for manual lenses) Lumix-style two-stage right-angled semi-transparent meter in the `4:3` left pillarbox (lower White stable box, upper Yellow/Red exceeded box).
 23. **Gyro Valley Shutter (`Tools → Gyro Valley Shutter`: `Smart Slow-SS / Always 300ms / Short 120ms / Off`, *NEW in V1.0.2*)**: Single Task `0x08` `S2` convergence soft-gating (`0x041B5C2C`) keeping `S1` locked — blanks initial `48 ms / 80 ms` finger-press shock, releases on the focal-normalized velocity valley with dual-clock hard timeout, zero phantom shots on early release, `0 ms` unfocused-mash passthrough, and Lumix Focus-Lock Green HUD cap coupling.
 24. **Live-View USB Service Mode (`Tools → USB Service Mode`, *NEW in V1.0.2*)**: Arm `04DA:2370` engineering USB while unplugged and plug in Live View, then toggle off while connected for cable-attached safe online return to stock `04DA:2372` PC Mass Storage (9-gate safety guard + SD write isolation; resets automatically to stock on power cycle). *(Full V1.0.2 guide & touch-pool fix: **[docs/STEADY_AND_USB_SERVICE.md](docs/STEADY_AND_USB_SERVICE.md)**)*
+25. **Touch-Draggable Live Luminance Waveform (`Viewfinder & Display → Live Waveform`: `OFF / ON`, *NEW in V1.0.2C*)**: Zero-frame-drop `144×80` IRE luminance waveform driven directly by Venus Engine's `48×36` hardware spatial metering grid (`0x05EC5F78`) + live Display Pipe tone curve / NOVA Look / 3D LUT / Digital ND preview dimming; independent of Stock Histogram ON/OFF, `60+ fps` touch-draggable with Panasonic Amber-Yellow selection border & `[DISP.]`/double-tap snap reset, automatic Rear LCD (`864×480` @ `(658, 314)`) ↔ Rangefinder LVF (`1280×720` @ `(954, 524)`) mapping with 2-slot High-DDR save-under (`0x1B6A0000`), EVF Touchpad-AF pass-through, and `650 ms` pre-EVF nose/cheek swipe rollback. *(Full guide: **[docs/NATIVE_MENU_1.0.2A.md](docs/NATIVE_MENU_1.0.2A.md)**)*
 
 > [!WARNING]
 > **⚠️ Important Note: Open Gate 4:3 30p & Still-Photo Live View Field of View**
@@ -284,7 +303,7 @@ Every menu item that did not genuinely function on GX9 V1.5 hardware has been re
 | **Cinelike D / V in Photo Style** (`Looks`) | Renamed | Renamed to **`Cinelike D 平坦曲线`** (`Cinelike D Flat Curve`) to accurately reflect applying the Cinelike D curve in NOVA rather than editing the stock Photo Style menu. |
 | **4K 24p** (`Video`) | Simplified | Reduced from 4 redundant entries to **`Off` / `True 24.00p`** (the two genuine modes on GX9). |
 | **Language** (`Interface`) | Simplified | Reduced from 20 entries (18 missing `NOVALANG.BIN`) to **`简体中文` / `English`** while keeping CJK glyphs resident so no `?` ever appears. |
-| **About → Firmware / Version** | Fixed | Updated from GX80's hardcoded `"1.2 + loader v6"` / `"slim 1"` to **`"DC-GX9 V1.5"`** / **`"GX9 V1.0.2"`**. |
+| **About → Firmware / Version** | Fixed | Updated from GX80's hardcoded `"1.2 + loader v6"` / `"slim 1"` to **`"DC-GX9 V1.5"`** / **`"Ver.1.0.2C"`** (`"GX9 V1.0.2"` in classic card UI). |
 
 ---
 

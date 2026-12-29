@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Isolated builder for GX9 NOVA 1.0.2A (Native Panasonic Stock-Menu Fusion Branch).
+"""Isolated builder for GX9 NOVA 1.0.2C (Native Panasonic Stock-Menu Fusion + Live Waveform Branch).
 
 - Compiles 100% of C modules with -mfloat-abi=soft and enforces a hard 0-VFP/0-NEON
   assembly gate across every object file (preventing Cortex-A7 ThreadX FPEXC=0 traps).
@@ -122,6 +122,8 @@ def make_cn_hooks_nat_source(inc_text: str) -> str:
         "Cinelike D (平坦高宽容)": "Cinelike D (Flat DR)",
         "Cinelike V (电影高反差)": "Cinelike V (Contrast)",
         "关闭胶片模拟与色调调节后生效": "Active when Film & Tone Tuner are OFF",
+        "实时波形图": "Live waveform",
+        "在取景画面右下角显示半透明纯白亮度波形图": "Minimalist semi-transparent white luma waveform in bottom-right",
     }
     for zh_s, en_s in zh2en.items():
         h = _fnv1a(zh_s)
@@ -155,7 +157,7 @@ def make_feat_nat_source() -> str:
 def make_pages_nat_source() -> str:
     s = (BASE_OBJ / "pages_gx9.c").read_text(encoding="utf-8")
     old_v = '#define NOVA_VERSION "GX9 V1.0.2"'
-    new_v = '#define NOVA_VERSION "GX9 V1.0.2A"'
+    new_v = '#define NOVA_VERSION "GX9 V1.0.2C"'
     assert old_v in s
     s = s.replace(old_v, new_v, 1)
 
@@ -274,9 +276,15 @@ static void gx9_st1b_choice_changed(item *it)
 static item it_tools[] = {
  {"USB 连接模式", IT_CHOICE, FL_NEW, IC_USB, &gx9_ui_usb_mode, GX9_USB_MODES, 2, 0,0,0,0, gx9_usb_choice_changed, 0, "未插线启用工程路由 (04DA:2370)；已连接时关闭将自动切换至原厂 PC 存储", 0},
  {"半按手抖提示", IT_CHOICE, FL_NEW, IC_VISIBILITY, &gx9_ui_st1a_mode, GX9_ST1A_MODES, 4, 0,0,0,0, gx9_st1a_choice_changed, 0, "半按快门时在左黑边半透明竖条实时显示手抖强弱", 0},
- {"波谷快门", IT_CHOICE, FL_NEW, IC_SHUTTER_SPEED, &gx9_ui_st1b_sel, GX9_ST1B_MODES, 4, 0,0,0,0, gx9_st1b_choice_changed, 0, "半按合焦后全按保持，自动等待手抖波谷瞬间释放快门", 0},"""
+ {"波谷快门", IT_CHOICE, FL_NEW, IC_SHUTTER_SPEED, &gx9_ui_st1b_sel, GX9_ST1B_MODES, 4, 0,0,0,0, gx9_st1b_choice_changed, 0, "半按合焦后全按保持，自动等待手抖波谷瞬间释放快门", 0},
+ {"实时波形图", IT_TOGGLE, FL_NEW, IC_EQUALIZER, &gx9_waveform_on, 0,0, 0,0,0,0, gx9_waveform_ui_changed, 0, "取景半透明纯白亮度波形图（按住可自由拖动，选中按 DISP 复位右下角）", 0},"""
     assert old_tools_blk in s
-    s = s.replace(old_tools_blk, new_tools_blk, 1)
+    wf_decls = (
+        "extern int gx9_waveform_on;\n"
+        "extern void gx9_natmenu_note_waveform_changed(void);\n"
+        "static void gx9_waveform_ui_changed(item *it) { (void)it; gx9_natmenu_note_waveform_changed(); }\n"
+    )
+    s = s.replace(old_tools_blk, wf_decls + new_tools_blk, 1)
     return s
 
 
@@ -542,8 +550,50 @@ void gx9_ext_reset_all(void)
     assert old_hud_chip in s
     s = s.replace(old_hud_chip, new_hud_chip, 1)
 
+    # 1.0.2C includes gx9_waveform.inc right after gx9_steady_1a.inc and wires HUD + IP hooks cleanly
+    old_st_inc = '#include "gx9_steady_1a.inc"'
+    new_st_inc = '#include "gx9_steady_1a.inc"\n#include "gx9_waveform.inc"'
+    assert old_st_inc in s
+    s = s.replace(old_st_inc, new_st_inc, 1)
+
+    old_st_vis = "    int st1a_on = gx9_steady_1a_visible();\n    if (st1a_on) has_any = 1;"
+    new_st_vis = (
+        "    int st1a_on = gx9_steady_1a_visible();\n"
+        "    if (st1a_on) has_any = 1;\n"
+        "    int wf_on = gx9_waveform_visible();\n"
+        "    if (wf_on) has_any = 1;"
+    )
+    assert old_st_vis in s
+    s = s.replace(old_st_vis, new_st_vis, 1)
+
+    old_no_any = """            g_last_hud_hash = 0u;
+            __asm__ volatile ("dsb sy" ::: "memory");
+        }
+        return;"""
+    new_no_any = """            g_last_hud_hash = 0u;
+            __asm__ volatile ("dsb sy" ::: "memory");
+            gx9_waveform_push_front_hw(0u);
+        }
+        return;"""
+    assert old_no_any in s
+    s = s.replace(old_no_any, new_no_any, 1)
+
+    old_st_hash = "    if (st1a_on) h = h * 33u ^ gx9_steady_1a_hash();"
+    new_st_hash = (
+        "    if (st1a_on) h = h * 33u ^ gx9_steady_1a_hash();\n"
+        "    if (wf_on) h = h * 33u ^ gx9_waveform_hash();"
+    )
+    assert old_st_hash in s
+    s = s.replace(old_st_hash, new_st_hash, 1)
+
     old_hud_bbox = """    if (bx0 >= bx1 || by0 >= by1) { bx0 = 312u; bx1 = 552u; by0 = 46u; by1 = 74u; }"""
-    new_hud_bbox = """    if (fl_open) {
+    new_hud_bbox = """    if (wf_on) {
+        if ((uint16_t)gx9_wf_x < bx0) bx0 = (uint16_t)gx9_wf_x;
+        if ((uint16_t)(gx9_wf_x + WF_W) > bx1) bx1 = (uint16_t)(gx9_wf_x + WF_W);
+        if ((uint16_t)gx9_wf_y < by0) by0 = (uint16_t)gx9_wf_y;
+        if ((uint16_t)(gx9_wf_y + WF_H) > by1) by1 = (uint16_t)(gx9_wf_y + WF_H);
+    }
+    if (fl_open) {
         if ((uint16_t)FL_X < bx0) bx0 = (uint16_t)FL_X;
         if ((uint16_t)(FL_X + FL_W) > bx1) bx1 = (uint16_t)(FL_X + FL_W);
         if ((uint16_t)FL_Y < by0) by0 = (uint16_t)FL_Y;
@@ -607,14 +657,43 @@ static void gx9_natmenu_render_and_flip(void);
 
     old_zoom = """        menu_is_open() && desc[2] == 6u) {
         desc[3] = g_nova_cur_fb_pa;"""
-    new_zoom = """        (menu_is_open() || (gx9_natmenu_is_open() && !gx9_natmenu_is_peek())) && desc[2] == 6u) {
-        desc[3] = g_nova_cur_fb_pa;
-        desc[4] = g_nova_cur_fb_pa;
+    new_zoom = """        (menu_is_open() || (gx9_natmenu_is_open() && !gx9_natmenu_is_peek())) &&
+        (desc[2] == 6u || (desc[0] == 1u && desc[4] == 7u))) {
+        if (desc[2] == 6u) {
+            desc[3] = g_nova_cur_fb_pa;
+            desc[4] = g_nova_cur_fb_pa;
+        } else {
+            desc[5] = g_nova_cur_fb_pa;
+            desc[6] = g_nova_cur_fb_pa;
+        }
     }
     if (dpa >= 0x04000000u && dpa < 0x1E000000u && (dpa & 3u) == 0u &&
-        !(menu_is_open() || (gx9_natmenu_is_open() && !gx9_natmenu_is_peek())) && desc[2] == 6u) {
-        gx9_natmenu_save_plane6_desc(desc);
-        gx9_natmenu_on_stock_plane6(&desc[3], &desc[4]);"""
+        !(menu_is_open() || (gx9_natmenu_is_open() && !gx9_natmenu_is_peek()))) {
+        if (desc[2] == 6u) {
+            gx9_natmenu_save_plane6_desc(desc);
+            gx9_natmenu_on_stock_plane6(&desc[3], &desc[4]);
+            if (desc[3] != NOVA_FB0_PA && desc[3] != NOVA_FB1_PA && !gx9_is_qemu_host()) {
+                volatile nova_io_mbox_t *io_zm = (volatile nova_io_mbox_t *)NOVA_IO_MBOX_PA;
+                if (g_hud_active_slot != 0u && io_zm->nova_hud_pa != 0u &&
+                    g_plain_stable_ticks >= 25u && (desc[3] & 3u) == 0u) {
+                    gx9_hud_blend_onto_osd(desc[3], desc);
+                } else {
+                    gx9_waveform_sync_plane6_desc(desc[3], desc, 0, 0, 0, 0);
+                }
+            }
+        } else if (desc[0] == 1u && desc[4] == 7u) {
+            gx9_natmenu_on_stock_plane6(&desc[5], &desc[6]);
+            if (desc[5] != NOVA_FB0_PA && desc[5] != NOVA_FB1_PA && !gx9_is_qemu_host()) {
+                const uint32_t *d1_zm = (const uint32_t *)0x05F8D9A0u;
+                volatile nova_io_mbox_t *io_zm = (volatile nova_io_mbox_t *)NOVA_IO_MBOX_PA;
+                if (g_hud_active_slot != 0u && io_zm->nova_hud_pa != 0u &&
+                    g_plain_stable_ticks >= 25u && (desc[5] & 3u) == 0u) {
+                    gx9_hud_blend_onto_osd(desc[5], d1_zm);
+                } else {
+                    gx9_waveform_sync_plane6_desc(desc[5], d1_zm, 0, 0, 0, 0);
+                }
+            }
+        }"""
     assert old_zoom in s
     s = s.replace(old_zoom, new_zoom, 1)
 
@@ -633,6 +712,16 @@ static uint32_t gx9_avio_fast_flip_hook(uint32_t *pkt)
             pkt[3] = g_nova_cur_fb_pa;
         } else {
             gx9_natmenu_on_stock_plane6(&pkt[2], &pkt[3]);
+            if (pkt[2] != NOVA_FB0_PA && pkt[2] != NOVA_FB1_PA && !gx9_is_qemu_host()) {
+                const uint32_t *d1_ff = (const uint32_t *)0x05F8D9A0u;
+                volatile nova_io_mbox_t *io_evf = (volatile nova_io_mbox_t *)NOVA_IO_MBOX_PA;
+                if (g_hud_active_slot != 0u && io_evf->nova_hud_pa != 0u &&
+                    g_plain_stable_ticks >= 25u && (pkt[2] & 3u) == 0u) {
+                    gx9_hud_blend_onto_osd(pkt[2], d1_ff);
+                } else {
+                    gx9_waveform_sync_plane6_desc(pkt[2], d1_ff, 0, 0, 0, 0);
+                }
+            }
         }
     }
     return GX9_AVIO_FAST_FLIP(pkt);
@@ -654,7 +743,8 @@ static uint32_t gx9_avio_fast_flip_hook(uint32_t *pkt)
     assert old_shot in s
     s = s.replace(old_shot, new_shot, 1)
 
-    # 3. Hook gx9_touch_dispatch_hook so tapping ✨ on stock rail opens natmenu and tapping stock tabs hands back
+    # 3. Hook gx9_touch_dispatch_hook so tapping ✨ on stock rail opens natmenu, tapping stock tabs hands back,
+    #    and dragging the Live-View waveform moves it smoothly like GX9's stock histogram without firing Touch-AF!
     old_touch = """    int mine = menu_is_open();
     int fl_open = (!mine && gx9_float_is_open());"""
     new_touch = """    {
@@ -666,6 +756,26 @@ static uint32_t gx9_avio_fast_flip_hook(uint32_t *pkt)
     int fl_open = (!mine && gx9_float_is_open());"""
     assert old_touch in s
     s = s.replace(old_touch, new_touch, 1)
+
+    old_touch_lock_end = """            dbg[3] = g_tp_evm_freed;
+        }
+        return;
+    }"""
+    new_touch_lock_end = old_touch_lock_end + """
+    if (!mine && !fl_open && st == 1u) {
+        g_tp_fw_down = 0u;
+    }
+    if (!mine && !fl_open && !g_tp_fw_down &&
+        gx9_waveform_on_touch(((int)x * 27) / 20, (int)y, st)) {
+        if (ev_ok) {
+            GX9_EVM_FREE(ev);
+            g_tp_evm_freed++;
+            dbg[3] = g_tp_evm_freed;
+        }
+        return;
+    }"""
+    assert old_touch_lock_end in s
+    s = s.replace(old_touch_lock_end, new_touch_lock_end, 1)
 
     # 3b. Strip unused legacy 720->864 card render_and_flip() body
     s, n_rf = re.subn(
@@ -804,6 +914,161 @@ static uint32_t gx9_avio_fast_flip_hook(uint32_t *pkt)
     assert old_is_open in s
     s = s.replace(old_is_open, new_is_open, 1)
 
+    old_st_draw = "    if (st1a_on) gx9_steady_1a_render_to_hud(fb);"
+    new_st_draw = (
+        "    if (st1a_on) gx9_steady_1a_render_to_hud(fb);\n"
+        "    gx9_waveform_latch_hud_slot(back_idx, wf_on);\n"
+        "    if (wf_on) gx9_waveform_render_to_hud(fb);"
+    )
+    assert old_st_draw in s
+    s = s.replace(old_st_draw, new_st_draw, 1)
+
+    old_hud_done = """    io->nova_hud_pa = back_c | 0x10000000u;
+    io->nova_hud_seq = ++g_hud_seq;
+    __asm__ volatile ("dsb sy" ::: "memory");
+}"""
+    new_hud_done = """    io->nova_hud_pa = back_c | 0x10000000u;
+    io->nova_hud_seq = ++g_hud_seq;
+    __asm__ volatile ("dsb sy" ::: "memory");
+    gx9_waveform_push_front_hw(g_hud_active_slot);
+}"""
+    assert old_hud_done in s
+    s = s.replace(old_hud_done, new_hud_done, 1)
+
+    old_blend_sig = "static void gx9_hud_blend_onto_osd(uint32_t osd_pa)"
+    new_blend_sig = "static __attribute__((noinline)) void gx9_hud_blend_onto_osd(uint32_t osd_pa, const uint32_t *desc)"
+    assert old_blend_sig in s
+    s = s.replace(old_blend_sig, new_blend_sig, 1)
+
+    old_blend_head = "    int fl_on = gx9_float_is_open();\n    for (uint32_t y = y0; y < y1; y++) {"
+    new_blend_head = (
+        "    int fl_on = gx9_float_is_open();\n"
+        "    int wf_s_on = (int)g_wf_slot_on[slot - 1u];\n"
+        "    uint32_t wf_s_x = (uint32_t)g_wf_slot_x[slot - 1u];\n"
+        "    uint32_t wf_s_y = (uint32_t)g_wf_slot_y[slot - 1u];\n"
+        "    uint32_t dst_stride = GX9_OSD_STRIDE;\n"
+        "    int dst_cw = (int)GX9_OSD_W, dst_ch = (int)GX9_OSD_H;\n"
+        "    gx9_wf_geom_from_desc(desc, &dst_stride, &dst_cw, &dst_ch);\n"
+        "    if (dst_stride == GX9_OSD_STRIDE && dst_cw >= (int)GX9_OSD_W && dst_ch >= (int)GX9_OSD_H)\n"
+        "    for (uint32_t y = y0; y < y1; y++) {"
+    )
+    assert old_blend_head in s
+    s = s.replace(old_blend_head, new_blend_head, 1)
+
+    old_blend_tail = (
+        "                if (p1 && ((p1 & 0xffu) >= 240u || dst[x + 1u] == 0u)) dst[x + 1u] = p1;\n"
+        "            }\n"
+        "        }\n"
+        "    }\n"
+        "    __asm__ volatile (\"dsb sy\" ::: \"memory\");\n}"
+    )
+    new_blend_tail = (
+        "                if (p1 && ((p1 & 0xffu) >= 240u || dst[x + 1u] == 0u)) dst[x + 1u] = p1;\n"
+        "            }\n"
+        "        }\n"
+        "    }\n"
+        "    gx9_waveform_sync_plane6_desc(osd_pa, desc, hud, wf_s_on, (int)wf_s_x, (int)wf_s_y);\n"
+        "    __asm__ volatile (\"dsb sy\" ::: \"memory\");\n}"
+    )
+    assert old_blend_tail in s
+    s = s.replace(old_blend_tail, new_blend_tail, 1)
+
+    old_st_blend_y = "        int in_st1a_y = (gx9_steady_1a_visible() && y >= (uint32_t)ST1A_Y && y < (uint32_t)(ST1A_Y + ST1A_H));"
+    new_st_blend_y = (
+        "        int in_st1a_y = (gx9_steady_1a_visible() && y >= (uint32_t)ST1A_Y && y < (uint32_t)(ST1A_Y + ST1A_H));\n"
+        "        int in_wf_y = (wf_s_on && y >= wf_s_y && y < wf_s_y + (uint32_t)WF_H);"
+    )
+    assert old_st_blend_y in s
+    s = s.replace(old_st_blend_y, new_st_blend_y, 1)
+
+    old_p0p1 = "            uint32_t p0 = src[x], p1 = src[x + 1u];\n            if ((p0 | p1) == 0u) continue;"
+    new_p0p1 = (
+        "            if (in_wf_y && x >= wf_s_x && x < wf_s_x + (uint32_t)WF_W) continue;\n"
+        "            uint32_t p0 = src[x], p1 = src[x + 1u];\n"
+        "            if ((p0 | p1) == 0u) continue;"
+    )
+    assert old_p0p1 in s
+    s = s.replace(old_p0p1, new_p0p1, 1)
+
+    old_hud_call = """                    if (g_hud_active_slot != 0u && io->nova_hud_pa != 0u &&
+                        g_plain_stable_ticks >= 25u && (desc[3] & 3u) == 0u) {
+                        gx9_hud_blend_onto_osd(desc[3]);
+                    }"""
+    new_hud_call = """                    if (g_hud_active_slot != 0u && io->nova_hud_pa != 0u &&
+                        g_plain_stable_ticks >= 25u && (desc[3] & 3u) == 0u) {
+                        gx9_hud_blend_onto_osd(desc[3], desc);
+                    } else {
+                        gx9_waveform_sync_plane6_desc(desc[3], desc, 0, 0, 0, 0);
+                    }"""
+    assert old_hud_call in s
+    s = s.replace(old_hud_call, new_hud_call, 1)
+
+    old_plain_else = """    } else {
+        g_plain_stable_ticks = 0u;
+        gx9_steady_1a_withdraw();"""
+    new_plain_else = """    } else {
+        g_plain_stable_ticks = 0u;
+        gx9_steady_1a_withdraw();
+        gx9_waveform_withdraw();
+        if (g_hud_active_slot != 0u) {
+            volatile nova_io_mbox_t *io_w = (volatile nova_io_mbox_t *)NOVA_IO_MBOX_PA;
+            g_hud_active_slot = 0u;
+            g_last_hud_hash = 0u;
+            io_w->nova_hud_pa = 0u;
+            io_w->nova_hud_seq = ++g_hud_seq;
+            __asm__ volatile ("dsb sy" ::: "memory");
+            gx9_waveform_push_front_hw(0u);
+        }"""
+    assert old_plain_else in s
+    s = s.replace(old_plain_else, new_plain_else, 1)
+
+    old_ip_ret = "        }\n    }\n    return image;\n}"
+    new_ip_ret = "        }\n        if (type == 0u) gx9_wf_on_ip_push(image);\n    }\n    return image;\n}"
+    assert old_ip_ret in s
+    s = s.replace(old_ip_ret, new_ip_ret, 1)
+
+    old_boot_sv = '    p_file_write("A:\\\\GX9BOOT.BIN", &snap, sizeof(snap));'
+    new_boot_sv = (
+        "    void gx9_natmenu_on_boot_save_default(void);\n"
+        "    gx9_natmenu_on_boot_save_default();\n"
+        '    p_file_write("A:\\\\GX9BOOT.BIN", &snap, sizeof(snap));'
+    )
+    assert old_boot_sv in s
+    s = s.replace(old_boot_sv, new_boot_sv, 1)
+
+    old_boot_rs = "    gx9_ext_apply_struct(&snap.ext_cfg);"
+    new_boot_rs = (
+        "    void gx9_natmenu_on_boot_restore_default(void);\n"
+        "    gx9_ext_apply_struct(&snap.ext_cfg);\n"
+        "    gx9_natmenu_on_boot_restore_default();"
+    )
+    assert old_boot_rs in s
+    s = s.replace(old_boot_rs, new_boot_rs, 1)
+
+    old_ab_hdr = "    /* Before/After original comparison: short press replays native DISP./Fn1; hold >=0.28s bypasses look */"
+    new_ab_hdr = (
+        "    if (!is_open && !gx9_screen_lock && !gx9_float_is_open() && p_plain_shooting()) {\n"
+        "        gx9_waveform_filter_keys(key_status, &keys, &rising);\n"
+        "    }\n"
+        + old_ab_hdr
+    )
+    assert old_ab_hdr in s
+    s = s.replace(old_ab_hdr, new_ab_hdr, 1)
+
+    old_st_poll = """        if (gx9_steady_1a_poll(keys, is_open) && g_plain_stable_ticks >= 25u) {
+            update_closed_hud(1);
+        }"""
+    new_st_poll = old_st_poll + """
+        if (gx9_waveform_poll(is_open) && g_plain_stable_ticks >= 25u) {
+            update_closed_hud(1);
+        }
+        if (gx9_waveform_take_save_req()) {
+            void gx9_natmenu_note_waveform_pos_changed(void);
+            gx9_natmenu_note_waveform_pos_changed();
+        }"""
+    assert old_st_poll in s
+    s = s.replace(old_st_poll, new_st_poll, 1)
+
     # 7b. Treat Floating Card as menu-open inside feat_tick() so NOVA.CFG autosave and .cube background
     #     conversion NEVER stall the UI while the user is dragging Floating Card sliders!
     old_ftick = "    feat_tick(g_now_ms, is_open);"
@@ -844,6 +1109,8 @@ def main() -> None:
         (ROOT / "nova/gx9_natmenu.inc").read_text(encoding="utf-8")
         + "\n"
         + (ROOT / "nova/gx9_float_card_nat.inc").read_text(encoding="utf-8")
+        + "\n"
+        + (ROOT / "nova/gx9_waveform.inc").read_text(encoding="utf-8")
         + "\n"
         + pages_src
         + "\n"
@@ -905,18 +1172,18 @@ def main() -> None:
         ]),
         ("gfx", NOVA_DEV / "src/gfx.c", []),
         ("ui_stubs", ui_stubs_c, []),
-        ("pages", pages_c, []),
+        ("pages", pages_c, ["-Os"]),
         ("feat", feat_c, []),
         ("looks", NOVA_DEV / "src/looks.c", []),
         ("assets", assets_c, []),
         ("lut3d", NOVA_DEV / "src/lut3d.c", []),
-        ("cube", NOVA_DEV / "src/cube.c", []),
-        ("filmdb", NOVA_DEV / "src/filmdb.c", []),
+        ("cube", NOVA_DEV / "src/cube.c", ["-Os"]),
+        ("filmdb", NOVA_DEV / "src/filmdb.c", ["-Os"]),
         ("lutc", NOVA_DEV / "src/lutc.c", []),
-        ("g9menu", NOVA_DEV / "src/g9menu.c", ["-Dg9p_tick=real_g9p_tick"]),
+        ("g9menu", NOVA_DEV / "src/g9menu.c", ["-Os", "-Dg9p_tick=real_g9p_tick"]),
         ("cn", NOVA_DEV / "cn/src/cn.c", []),
         ("cn_hooks", cnh_c, []),
-        ("i18n_renamed", NOVA_DEV / "cn/src/i18n_renamed.c", []),
+        ("i18n_renamed", NOVA_DEV / "cn/src/i18n_renamed.c", ["-Os"]),
         ("stubs", NOVA_DEV / "cn/host/stubs.c", []),
         ("gx9_usb_route_r3", ROOT / "nova/gx9_usb_route_r3.c", []),
     ]

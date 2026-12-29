@@ -1,8 +1,27 @@
-# GX9 NOVA `v1.0.2A` Deep-Dive Guide: Native Stock-Menu Fusion, Lightweight Slimming & 60 Hz Smoothness
+# GX9 NOVA `v1.0.2C` & `v1.0.2A` Deep-Dive Guide: Native Stock-Menu Fusion, Touch-Draggable Live Waveform & 60 Hz Smoothness
 
 **English** | [简体中文](zh/NATIVE_MENU_1.0.2A.md)
 
-This guide documents the architecture, simulator screenshot tour, byte-level slimming breakdown, `60 Hz` VBlank AVIO rendering pipeline, and complete UX/hierarchy changelog of **`gx9-nova v1.0.2A` (Native Panasonic Stock-Menu Fusion Edition)**.
+This guide documents the architecture, simulator screenshot tour, **touch-draggable Live Luminance Waveform (`v1.0.2C`, Rear LCD + Rangefinder LVF)**, **closed-loop Left-Rail navigation handoff (`v1.0.2C`)**, byte-level slimming breakdown, `60 Hz` VBlank AVIO rendering pipeline, and complete UX/hierarchy changelog of **`gx9-nova v1.0.2C` & `v1.0.2A` (Native Panasonic Stock-Menu Fusion Edition)**.
+
+---
+
+## 0. What's New in `v1.0.2C` (2026-12-29)
+
+1. **#25 GX9-Exclusive Feature — Touch-Draggable Lumix-Native Live Luminance Waveform (`MENU → ✨ → Viewfinder & Display → Live Waveform`: `OFF / ON`)**:
+   - **Zero-Frame-Drop Hardware `48×36` Spatial Grid**: Directly reads Venus Engine's `48×36` (`1,728`-zone) hardware spatial metering buffer (`0x05EC5F78` `+0x0880` Y / `+0x1600..+0x3100` RGB, honoring active `4:3 / 3:2 / 16:9 / 1:1` aspect ratio `0x06138470`) with **zero CPU YUV frame scanning** and **0% Live-View frame drop**, evaluated through the live Venus Display Pipe (`type == 0`) 28-segment tone curve (`gx9_ip_push_hook`) or active NOVA Look, `Cinelike D / V`, Tone Tuner, 9×9×9 hardware 3D LUT, B&W Optical Filter, and Digital ND preview dimming (`144` columns × `80` IRE rows, `0 / 25 / 50 / 75 / 100%` IRE graticule).
+   - **100% Independent of Stock Histogram + `60+ fps` Touch Dragging**: Right-angled `158×92 px` semi-transparent smoked-black monitor (`RGB(100,100,100)` gray border when idle, Panasonic Amber-Yellow `RGB(255,192,0)` border when touched); works whether Panasonic's stock Histogram is **`ON` or `OFF`**, tracks Shooting OSD `g_disp_mode` (`0x07FD8226`), supports smooth rear-LCD dragging (`x=24..658, y=48..326`, zero `EVM Pool 0x44` leaks), and resets to default `(658, 314)` via **`[DISP.]`** or **double-tap** while the yellow border is lit (`~1.5 s`), persisting to `A:\GX9NM.CFG` & `A:\GX9BOOT.BIN`.
+   - **Dual-Canvas Rear LCD (`864×480`) ↔ Rangefinder LVF (`1280×720`) Auto-Mapping & Cheek/Nose Guard**: Automatically maps `(658, 314)` on the `864×480` rear LCD to lower-right **`(954, 524)`** inside the `1280×720` rangefinder LVF `4:3` frame via live AVIO Plane-6 descriptor inspection (`0x05F8D890` / `0x05F8D9A0`) and a pixel-exact 2-slot High-DDR save-under compositor (`0x1B6A0000`), releases 100% of rear-LCD touches for **EVF Touchpad AF** (`0x05EC4158` / `0x05EC4168` / `0x05EC4650` / `gs[0x3C]`), and rolls back accidental nose/cheek swipes within `650 ms` before eye-sensor switchover.
+2. **Closed-Loop Left-Rail `◀` + `▲/▼` Root-Tab Navigation Fix**:
+   - Proactively pulses background `K_LEFT` while resting on NOVA's Left Root Rail (`NM_F_RAIL`) and verifies stock menu RAM state (`INLIST @ 0x07FD497C == 0 && STATE @ 0x07FD4976 == 27 && TAB @ 0x07FD4975 == target`) before releasing Plane 6 — permanently fixing the `v1.0.2A` bug where pressing `◀` onto `✨` then `▲` after a position-memory re-entry skipped `Playback (▶)` and entered `My Menu Setting`.
+
+| `Viewfinder & Display → Live Waveform` (`v1.0.2C`) | Live Luminance Waveform on Shooting OSD (Stock Histogram OFF) |
+|---|---|
+| ![Live Waveform Menu Item](images/33_v102c_menu_waveform.png) | ![Live View Semi-Transparent Waveform](images/34_v102c_liveview_waveform.png) |
+
+| `60+ fps` Touch-Drag Repositioning (Amber-Yellow Selection Border) | Factory Pure-Black `Version & Body Info [Ver.1.0.2C]` Screen |
+|---|---|
+| ![Touch Dragging Live Waveform](images/35_v102c_waveform_touch_drag.png) | ![Version & Body Info Ver.1.0.2C](images/36_v102c_version_body_info.png) |
 
 ---
 
@@ -150,7 +169,7 @@ flowchart LR
 | **Hold `AF/AE LOCK` vs. Screen Lock** | Early slim draft collided with screen lock | **Cleanly separated + upgraded 4-Tab Live-View Floating Card**: Hold `AF/AE LOCK` (~0.4 s) opens `Recipe \| Film \| LUT \| Tone` (real-time WYSIWYG Live-View tuning for Tone Tuner, 8-Band HSV `±60°` Colour Mixer Saturation & Hue, Split Toning, B&W Filter, Texture & AWB Lock; redundant `DISP. Live Preview` removed from main-menu popups); `Screen & Key Lock` unlocks via **Hold `MENU` (~0.6 s)** |
 | **`Version & Body Info`** | Occupied a separate top-level tab | Placed at the end of `Operation & System`, rendered in **authentic pure-black Panasonic `Version Disp.` style** with orange badges (`Ver.1.0.2A`, `Ver.1.5`, hardware shutter count, live battery `% + V`) |
 
-### 2. Full 6-Category Menu Map (`v1.0.2A`)
+### 2. Full 6-Category Menu Map (`v1.0.2C`)
 
 | 2nd-Level Category | Items (Top to Bottom) |
 |---|---|
@@ -158,19 +177,19 @@ flowchart LR
 | **2. `Tone & Grain`** (`影调与颗粒`)<br>*(11 items — submenus grouped at top)* | `▶ Tone tuner` · `▶ Colour mixer` · `▶ Split Toning` · `Cinelike curve (OFF / Cinelike D / Cinelike V)` · `B&W colour filter` · `Grain (photos)` · `ISO Grain Atten` · `Texture (video / live)` · `Organic IQ` · `Super-Fine JPEG (95%/98%)` · `Lock AWB` |
 | **3. `Video & Bitrate`** (`视频与码率`)<br>*(8 items — 1 single page)* | `Remove 29:59 limit` · `4K bitrate (Stock 100M/125M/150M/200M)` · `FHD 60p bitrate (Stock 28M/42M)` · `Open Gate (4:3 30p)` · `4K 24p (True 24.00p)` · `V-Log View Assist` · `Synchro Scan` · `Frequency` |
 | **4. `Exposure & Shutter`** (`曝光与快门`)<br>*(10 items)* | `Exposure comp. in M` · `ETTR Highlight Protect` · `Digital ND (ND2–ND8)` · `ND alignment (Handheld/Tripod/Background)` · `Gyro Valley Shutter (OFF/Smart Slow SS/Always 300ms/Short 120ms)` · `Min. shutter speed` · `ISO Auto min. (photo)` · `ISO Auto max. (photo)` · `ISO Auto max. (video)` · `▶ Exposure offset adjust` |
-| **5. `Viewfinder & Display`** (`取景辅助与显示`)<br>*(12 items)* | `Frame guide` · `Outside the frame` · `Safe area` · `Composition Guides` · `Half-Press Shake HUD (OFF/Standard/Relaxed/Sensitive)` · `Battery Readout` · `Status chip in live view` · `Red frame while recording` · `Silent Shutter Flash` · `Clean level gauge` · `Compact histogram` · `▶ Night mode (LCD/EVF)` |
-| **6. `Operation & System`** (`操作与系统`)<br>*(10 items)* | `Quick LUT card (Hold AF/AE LOCK)` · `Before/After (Hold DISP./Fn1)` · `Screen & Key Lock` · `Boot Default Mode` · `Save Current as Boot Default` · `Restore Boot Default` · `USB Mode (PC Storage/Service USB)` · `Language (简体中文/English)` · `Reset NOVA settings` · `▶ Version & Body Info (Ver.1.0.2A)` |
+| **5. `Viewfinder & Display`** (`取景辅助与显示`)<br>*(13 items)* | `Frame guide` · `Outside the frame` · `Safe area` · `Composition Guides` · `Half-Press Shake HUD (OFF/Standard/Relaxed/Sensitive)` · **`Live Waveform (OFF/ON)`** *(`v1.0.2C`)* · `Battery Readout` · `Status chip in live view` · `Red frame while recording` · `Silent Shutter Flash` · `Clean level gauge` · `Compact histogram` · `▶ Night mode (LCD/EVF)` |
+| **6. `Operation & System`** (`操作与系统`)<br>*(10 items)* | `Quick LUT card (Hold AF/AE LOCK)` · `Before/After (Hold DISP./Fn1)` · `Screen & Key Lock` · `Boot Default Mode` · `Save Current as Boot Default` · `Restore Boot Default` · `USB Mode (PC Storage/Service USB)` · `Language (简体中文/English)` · `Reset NOVA settings` · `▶ Version & Body Info (Ver.1.0.2C)` |
 
 ---
 
 ## 7. Installation, Upgrading & Running the Emulator
 
 ### 1. Installing or Upgrading on Real DC-GX9 V1.5 Hardware
-1. Download **`GX9-NOVA-v1.0.2A.zip`** and copy `SD/GX9LDR.BIN`, `SD/NOVAZH.BIN`, and `SD/NOVALUTS.BIN` to the root of your SD card *(upgrading from `v1.0.1` or `v1.0.2` only requires overwriting **`GX9LDR.BIN`**, `1,349,204` bytes, `SHA-256: 0c42ba363fc253075d2afe095ff04d012ae765c9d0db3162506e07be3c490d33`; keep `NOVAZH.BIN` and `NOVALUTS.BIN` on the card as `NOVAZH.BIN` is used by the Live-View `AF/AE LOCK` Floating Card and HUD chips)*.
-2. Power the camera **OFF**, **remove the battery for 5–10 seconds** to clear previous DRAM self-refresh state, reinsert the battery and SD card, and load NOVA once via the Android USB-OTG APK or Desktop RAM Loader.
-3. Press `MENU`, select the 7th root tab **`✨`**, and verify **`NOVA Firmware [Ver.1.0.2A]`** under `Operation & System → Version & Body Info`.
+1. Download **`GX9-NOVA-v1.0.2C.zip`** and copy `SD/GX9LDR.BIN`, `SD/NOVAZH.BIN`, and `SD/NOVALUTS.BIN` to the root of your SD card *(upgrading from `v1.0.1`, `v1.0.2`, or `v1.0.2A` only requires overwriting **`GX9LDR.BIN`**, `1,368,660` bytes, `SHA-256: 1543eca82815329645b7d9da6a63f3bb677b8a3ca046067cc8cc08571df4255a`; keep `NOVAZH.BIN` and `NOVALUTS.BIN` on the card as `NOVAZH.BIN` is used by the Live-View `AF/AE LOCK` Floating Card and HUD chips)*.
+2. Power the camera **OFF**, **remove the battery for 5–10 seconds** to clear previous DRAM self-refresh state, reinsert the battery and SD card, and load NOVA once via the Android USB-OTG APK or Desktop RAM Loader *(V2 Permanent SD Auto-Boot Base users simply power ON after reinserting the battery — no PC/phone needed)*.
+3. Press `MENU`, select the 7th root tab **`✨`**, verify **`NOVA Firmware [Ver.1.0.2C]`** under `Operation & System → Version & Body Info`, and enable **`Live Waveform`** under `Viewfinder & Display`.
 
-### 2. Launching `v1.0.2A` in the GX9 QEMU Virtual Camera Emulator
+### 2. Launching `v1.0.2C` in the GX9 QEMU Virtual Camera Emulator
 ```bash
 ./tools/run_nova_natmenu.sh
 ```

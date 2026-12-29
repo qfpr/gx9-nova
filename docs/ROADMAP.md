@@ -52,6 +52,7 @@ Legend: `✅ Implemented` | `🟡 In Progress` | `⬜ Planned` | `⏸️ Deferre
 | 11 | **In-Camera Hardware Digital ND (`ND2 / ND4 / ND6 / ND8`)** | ✅ Done (V1.0.1) | `Exposure → Digital ND / ND alignment`; Venus `M5` linear hardware accumulator (`N+1` capture skipping Frame 1 $\to$ `2/4/6/8` merge), AVIO gamma dimming, `1/1` iris hold, single shutter click, 8-petal HUD, `2:1` anisotropic 12-zone + 2D medoid alignment, and `1.6875 MHz` gyro/O.I.S. foreground-motion veto — see [DIGITAL_ND.md](DIGITAL_ND.md) |
 | 12 | **Half-Press Shake HUD & Gyro Valley Shutter** | ✅ Done (V1.0.2) | `Tools → Half-press shake HUD / Gyro valley shutter`; 100% read-only `0x05FA2E60` focal-normalized two-stage left-pillarbox HUD + Task `0x08` single-site `S2` soft-gating (press-shock blank, velocity-valley release, green cap coupling, dual-clock timeout & zero phantom shots) — see [STEADY_AND_USB_SERVICE.md](STEADY_AND_USB_SERVICE.md) |
 | 13 | **Live-View USB Service Mode & RTOS Touch-Pool Fix** | ✅ Done (V1.0.2) | `Tools → USB service mode`; one-click temporary Live-View `04DA:2370` + cable-attached safe return to stock `04DA:2372` (9-gate guard + SD isolation); permanently fixes `EVM Pool 0x44` (33-block) NOVA menu touch freeze |
+| 14 | **Touch-Draggable Live Luminance Waveform (Rear LCD & Rangefinder LVF)** | ✅ Done (V1.0.2C) | `Viewfinder & Display → Live Waveform`; zero-frame-drop `144×80` IRE waveform driven by Venus `48×36` spatial metering grid (`0x05EC5F78`) + live Display Pipe curve / NOVA 3D LUT, independent of Stock Histogram ON/OFF, `60+ fps` touch-drag & `[DISP.]`/double-tap reset, automatic LCD `(658, 314)` ↔ LVF `(954, 524)` mapping with High-DDR save-under (`0x1B6A0000`), EVF Touchpad-AF pass-through & `650 ms` cheek-swipe rollback — see [NATIVE_MENU_1.0.2A.md](NATIVE_MENU_1.0.2A.md) |
 
 ---
 
@@ -60,6 +61,6 @@ Legend: `✅ Implemented` | `🟡 In Progress` | `⬜ Planned` | `⏸️ Deferre
 | # | Feature | Status | Reason |
 |---|---|---|---|
 | 1 | **GR-Style Snap Focus** | ⏸️ Deferred | Requires full M43 focus-motor step calibration across inconsistent third-party lenses |
-| 2 | **Live False Color / RGB Histogram** | ⏸️ Deferred | Per-pixel CPU scan of Live View YUV frames risks Live View frame drops |
+| 2 | **Full-Resolution Pixel-Overlay Live False Color** | ⏸️ Deferred | Per-pixel CPU scan of full Live View YUV frames risks frame drops (zero-frame-drop `48×36` hardware spatial-grid **Live Luminance Waveform** is implemented in `V1.0.2C`) |
 | 3 | **Anamorphic De-Squeeze** | ⏸️ Deferred | Requires taking over AVIO hardware scaler registers (conflicts with MF zoom & Playback) |
 | 4 | **Extended ±3 EV AEB / Focus Bracketing** | ⏸️ Deferred | Requires deep burst/shutter state machine hijacking with many edge cases |

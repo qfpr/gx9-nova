@@ -2199,27 +2199,11 @@ static void pvc02v_raw_isp_read_native_ae(PVC02VState *s,
  * at 0x05F7DB10) into the Venus ISP 1728-zone DMA hardware statistics layout
  * (640 B/row * 36 rows) and update the active DMA ring buffers consumed by 0x042182E8.
  */
-static void pvc02v_raw_isp_feed_native_ae(PVC02VState *s)
+static void pvc02v_raw_isp_feed_ae_grid(PVC02VState *s, float phys_ev_cmos)
 {
     if (!s->ram_ptr || !s->raw_grid48_rgb || !pvc02v_raw_isp_ae_ready(s)) {
         return;
     }
-
-    /* Read firmware Live View applied sensor exposure Ev_lv (0x05F7DB10, Q8) */
-    int16_t ev_lv_q8 = 0;
-    memcpy(&ev_lv_q8, s->ram_ptr + 0x05F7DB10u, 2);
-    float ev_cmos = (ev_lv_q8 != 0)
-        ? pvc02v_isp_clampf((float)ev_lv_q8 / 256.0f, -4.0f, 22.0f)
-        : s->raw_scene_ev100;
-    float phys_ev_raw = pvc02v_isp_clampf(s->raw_scene_ev100 - ev_cmos, -6.0f, 6.0f);
-
-    if (!s->ae_native_calibrated) {
-        s->ae_native_applied_ev = phys_ev_raw;
-        s->ae_native_calibrated = true;
-    } else {
-        s->ae_native_applied_ev = 0.75f * phys_ev_raw + 0.25f * s->ae_native_applied_ev;
-    }
-    float phys_ev_cmos = s->ae_native_applied_ev;
 
     /* Read firmware OB offsets from AE_ROOT + 0x3D8 (if configured) */
     uint16_t ob_arr[4] = { 0, 0, 0, 0 };
@@ -2317,6 +2301,28 @@ static void pvc02v_raw_isp_feed_native_ae(PVC02VState *s)
     }
 }
 
+static void pvc02v_raw_isp_feed_native_ae(PVC02VState *s)
+{
+    if (!s->ram_ptr || !s->raw_grid48_rgb || !pvc02v_raw_isp_ae_ready(s)) {
+        return;
+    }
+    /* Read firmware Live View applied sensor exposure Ev_lv (0x05F7DB10, Q8) */
+    int16_t ev_lv_q8 = 0;
+    memcpy(&ev_lv_q8, s->ram_ptr + 0x05F7DB10u, 2);
+    float ev_cmos = (ev_lv_q8 != 0)
+        ? pvc02v_isp_clampf((float)ev_lv_q8 / 256.0f, -4.0f, 22.0f)
+        : s->raw_scene_ev100;
+    float phys_ev_raw = pvc02v_isp_clampf(s->raw_scene_ev100 - ev_cmos, -6.0f, 6.0f);
+
+    if (!s->ae_native_calibrated) {
+        s->ae_native_applied_ev = phys_ev_raw;
+        s->ae_native_calibrated = true;
+    } else {
+        s->ae_native_applied_ev = 0.75f * phys_ev_raw + 0.25f * s->ae_native_applied_ev;
+    }
+    pvc02v_raw_isp_feed_ae_grid(s, s->ae_native_applied_ev);
+}
+
 static void pvc02v_raw_isp_tick(PVC02VState *s, bool force)
 {
     if (!s->raw_loaded) {
@@ -2330,6 +2336,7 @@ static void pvc02v_raw_isp_tick(PVC02VState *s, bool force)
         pvc02v_raw_isp_read_native_ae(s, &params);
     } else {
         pvc02v_isp_solve_ae(s, &params);
+        pvc02v_raw_isp_feed_ae_grid(s, params.visual_ev);
     }
 
     bool lv_up = pvc02v_lv_visible(s);
@@ -2392,6 +2399,7 @@ static void pvc02v_raw_isp_vd_tick(PVC02VState *s)
         }
         pvc02v_isp_read_params(s, &params);
         pvc02v_isp_solve_ae(s, &params);
+        pvc02v_raw_isp_feed_ae_grid(s, params.visual_ev);
     }
 
     if (s->raw_zebra_mode != 0u && pvc02v_lv_visible(s) &&
