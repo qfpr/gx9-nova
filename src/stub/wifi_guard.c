@@ -1,5 +1,5 @@
 /*
- * GX9 NOVA Standalone Wi-Fi + Bluetooth + Remote-Wakeup + Core-3 Linux Guard (v1.0.5)
+ * GX9 NOVA Standalone Wi-Fi + Bluetooth + Remote-Wakeup + Core-3 Linux Guard (v1.0.7)
  *
  * Linked at 0x04761000 (inside unused 0xFF tail padding of program.bin, completely
  * outside Core-3 Linux physical DDR 0x00120000..0x03DFFFFF and isolated from both
@@ -103,9 +103,18 @@ static uint32_t wfgd_wifi_active_flags(void)
     if (GX9_NET_STATE != 0u) {
         f |= WFGD_WF_NET_STATE;
     }
-    /* 2=Wi-Fi Menu/AP/Direct, 7=Sleep, 8/9=BT Remote Wakeup Standby & Headless Transfer, 10=Wi-Fi Remote Rec */
-    if (top_st == 2u || top_st == 7u || top_st == 8u || top_st == 9u || top_st == 10u) {
+    /* top_st == 2 is shared between normal Photo/Video Playback (including ~20-80ms multi-core
+     * REC<->PLAY transition frames where top_st==2 while GX9_SCREEN_ID is still 0x1001!) and
+     * dedicated Wi-Fi AP/Direct screens (0x7001 / 0x7024 / 0x707C / 0x70A0). Whitelist ONLY
+     * genuine Wi-Fi screens under top_st == 2 so pressing [>] Playback NEVER unloads NOVA,
+     * keeping 3D LUT instant (0 ms) and preserving active FEL flash locks! */
+    if ((top_st - 7u) <= 3u) {
         f |= WFGD_WF_TOP_STATE;
+    } else if (top_st == 2u) {
+        uint32_t scr = GX9_SCREEN_ID;
+        if (scr == 0x7001u || scr == 0x7024u || scr == 0x707Cu || scr == 0x70A0u) {
+            f |= WFGD_WF_TOP_STATE;
+        }
     }
     if (GX9_WIFI_AP_LATCH != 0u) {
         f |= WFGD_WF_AP_LATCH;
@@ -218,11 +227,6 @@ static void wfgd_write_orig(uint32_t a, const uint8_t *b, uint32_t n)
         p16[1] = (uint16_t)b[2] | ((uint16_t)b[3] << 8);
     } else if (n == 2u && (a & 1u) == 0u) {
         *(volatile uint16_t *)(uintptr_t)a = (uint16_t)b[0] | ((uint16_t)b[1] << 8);
-    } else if (n == 6u && (a & 1u) == 0u) {
-        volatile uint16_t *p16 = (volatile uint16_t *)(uintptr_t)a;
-        p16[0] = (uint16_t)b[0] | ((uint16_t)b[1] << 8);
-        p16[1] = (uint16_t)b[2] | ((uint16_t)b[3] << 8);
-        p16[2] = (uint16_t)b[4] | ((uint16_t)b[5] << 8);
     } else {
         volatile uint8_t *dst = (volatile uint8_t *)(uintptr_t)a;
         for (uint32_t i = 0u; i < n; i++) {

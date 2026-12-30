@@ -338,6 +338,15 @@ typedef struct {
 } gx9_nm_state_t;
 
 static uint8_t          g_nm_boot_wf_enc  = 0;
+#ifdef GX9_FLASH_ENH
+static uint8_t          g_nm_boot_flash_valid = 0u;
+static uint8_t          g_nm_boot_single_pf   = 1u;
+static uint8_t          g_nm_boot_fel_mode    = 1u;
+extern int              gx9_single_preflash;
+extern int              gx9_fel_mode;
+extern void             gx9_flash_fel_on_mode_changed(void);
+extern void             gx9_flash_fel_unlock(int notify_ext);
+#endif
 
 static uint8_t          g_nm_last_on_nova = 0;
 static uint8_t          g_nm_saved_depth  = 0;
@@ -500,6 +509,14 @@ static void nm_state_save(void)
     s.nd_align     = (int8_t)nm_clamp(gx9_nd_align_mode, 0, 2);
     s.reserved     = ((uint32_t)g_nm_boot_wf_enc & 3u) |
                      8u |
+#ifdef GX9_FLASH_ENH
+                     4u |
+                     ((gx9_single_preflash ? 1u : 0u) << 4) |
+                     (((uint32_t)nm_clamp(gx9_fel_mode, 0, 2) & 3u) << 5) |
+                     ((g_nm_boot_flash_valid ? 1u : 0u) << 7) |
+                     ((g_nm_boot_single_pf ? 1u : 0u) << 19) |
+                     (((uint32_t)(g_nm_boot_fel_mode & 3u)) << 30) |
+#endif
                      (((uint32_t)(gx9_wf_x & 0x7FF)) << 8) |
                      (((uint32_t)(gx9_wf_y & 0x3FF)) << 20);
     p_file_write("A:\\GX9NM.CFG", &s, sizeof(s));
@@ -516,6 +533,12 @@ static void nm_state_load(void)
         g_nm_saved_depth  = (s.depth == 1u) ? 1u : 0u;
         g_nm_saved_sel    = (s.item_sel >= 0) ? s.item_sel : 0;
         g_nm_boot_wf_enc  = (uint8_t)(s.reserved & 3u);
+#ifdef GX9_FLASH_ENH
+        g_nm_boot_flash_valid = (s.reserved & 0x80u) ? 1u : 0u;
+        g_nm_boot_single_pf   = (s.reserved & (1u << 19)) ? 1u : 0u;
+        g_nm_boot_fel_mode    = (uint8_t)((s.reserved >> 30) & 3u);
+        if (g_nm_boot_fel_mode > 2u) g_nm_boot_fel_mode = 1u;
+#endif
         if (s.reserved & 8u) {
             int sx = (int)((s.reserved >> 8) & 0x7FFu);
             int sy = (int)((s.reserved >> 20) & 0x3FFu);
@@ -525,16 +548,33 @@ static void nm_state_load(void)
             if (s.waveform_enc == 1u || s.waveform_enc == 2u) {
                 gx9_waveform_on = (s.waveform_enc == 2u) ? 1 : 0;
             }
+#ifdef GX9_FLASH_ENH
+            if (s.reserved & 4u) {
+                gx9_single_preflash = (s.reserved & 0x10u) ? 1 : 0;
+                gx9_fel_mode        = nm_clamp((int)((s.reserved >> 5) & 3u), 0, 2);
+            }
+#endif
             gx9_nd_align_mode = nm_clamp((int)s.nd_align, 0, 2);
             int want_nd = nm_clamp((int)s.nd_choice, 0, 4);
             if (want_nd != gx9_nd_choice) {
                 gx9_nd_choice = want_nd;
                 gx9_nd_select();
             }
-        } else if (g_nm_boot_wf_enc == 1u || g_nm_boot_wf_enc == 2u) {
-            gx9_waveform_on = (g_nm_boot_wf_enc == 2u) ? 1 : 0;
+        } else {
+            if (g_nm_boot_wf_enc == 1u || g_nm_boot_wf_enc == 2u) {
+                gx9_waveform_on = (g_nm_boot_wf_enc == 2u) ? 1 : 0;
+            }
+#ifdef GX9_FLASH_ENH
+            if (g_nm_boot_flash_valid) {
+                gx9_single_preflash = g_nm_boot_single_pf ? 1 : 0;
+                gx9_fel_mode        = nm_clamp((int)g_nm_boot_fel_mode, 0, 2);
+            }
+#endif
         }
     }
+#ifdef GX9_FLASH_ENH
+    gx9_flash_fel_on_mode_changed();
+#endif
 }
 
 static void nm_mark_pos_dirty(void)
@@ -563,9 +603,22 @@ void gx9_natmenu_note_waveform_pos_changed(void)
     nm_mark_pos_dirty();
 }
 
+#ifdef GX9_FLASH_ENH
+void gx9_natmenu_note_flash_cfg_changed(void)
+{
+    gx9_flash_fel_on_mode_changed();
+    nm_mark_pos_dirty();
+}
+#endif
+
 void gx9_natmenu_on_boot_save_default(void)
 {
     g_nm_boot_wf_enc = gx9_waveform_on ? 2u : 1u;
+#ifdef GX9_FLASH_ENH
+    g_nm_boot_flash_valid = 1u;
+    g_nm_boot_single_pf   = gx9_single_preflash ? 1u : 0u;
+    g_nm_boot_fel_mode    = (uint8_t)nm_clamp(gx9_fel_mode, 0, 2);
+#endif
     nm_mark_pos_dirty();
 }
 
@@ -575,6 +628,13 @@ void gx9_natmenu_on_boot_restore_default(void)
         gx9_waveform_on = (g_nm_boot_wf_enc == 2u) ? 1 : 0;
         if (!gx9_waveform_on) gx9_waveform_withdraw();
     }
+#ifdef GX9_FLASH_ENH
+    if (g_nm_boot_flash_valid) {
+        gx9_single_preflash = g_nm_boot_single_pf ? 1 : 0;
+        gx9_fel_mode        = nm_clamp((int)g_nm_boot_fel_mode, 0, 2);
+        gx9_flash_fel_on_mode_changed();
+    }
+#endif
 }
 
 void gx9_natmenu_defer_ext_save(void)
@@ -1083,10 +1143,14 @@ static void nm_rebuild_items(void)
         }
         break;
     }
-    case 3u: { /* 4. 曝光与快门 (Exposure + Sim ND + Valley Shutter + Auto ISO + Exposure Offset) */
+    case 3u: { /* 4. 曝光与快门 (Exposure + Sim ND + Valley Shutter + Flash Suite + Auto ISO + Exposure Offset) */
         static const char *const k_cat3[] = {
             "Exposure comp. in M", "高光保护", "数字 ND", "ND 对齐", "波谷快门",
-            "Min. shutter speed", "ISO Auto min. (photo)",
+            "Min. shutter speed",
+#ifdef GX9_FLASH_ENH
+            "内闪单次预闪", "闪光曝光锁",
+#endif
+            "ISO Auto min. (photo)",
             "ISO Auto max. (photo)", "ISO Auto max. (video)", "Exposure offset adjust"
         };
         for (unsigned i = 0; i < sizeof(k_cat3) / sizeof(k_cat3[0]); i++) {
@@ -1244,7 +1308,7 @@ static void nm_cat_summary_str(int cat_idx, char *out, int cap)
         strcpy(out, (i18n_lang() == 1) ? "EN" : "中文");
         break;
     case 7: /* 关于与机身信息 */
-        strcpy(out, "V1.0.2C");
+        strcpy(out, "V1.0.2D");
         break;
     default:
         break;
@@ -1263,6 +1327,15 @@ void gx9_natmenu_on_reset(void)
     g_nm_boot_wf_enc = 0u;
     gx9_waveform_reset_pos();
     gx9_waveform_withdraw();
+#ifdef GX9_FLASH_ENH
+    gx9_single_preflash   = 1;
+    gx9_fel_mode          = 1;
+    g_nm_boot_flash_valid = 0u;
+    g_nm_boot_single_pf   = 1u;
+    g_nm_boot_fel_mode    = 1u;
+    gx9_flash_fel_unlock(1);
+    gx9_flash_fel_on_mode_changed();
+#endif
     if (g_nm_open) {
         g_nm_last_on_nova = 1u;
         nm_rebuild_items();
@@ -3032,7 +3105,7 @@ static void nm_draw_overlays_osd(void)
 
         /* Row 1: NOVA Firmware in Panasonic 2px orange badge frame */
         nm_text_fit_bg(84, 114, tr("NOVA 固件"), NM_O_TEXT, NM_O_BG, 340);
-        const char *v_nova = "Ver.1.0.2C";
+        const char *v_nova = "Ver.1.0.2D";
         int wn = nm_text_w(v_nova) + 34;
         nm_osd_rframe(776 - wn, 108, wn, 48, 3, NM_O_AMBER);
         nm_text_c_bg(776 - wn / 2, 114, v_nova, NM_O_TEXT, NM_O_BG);

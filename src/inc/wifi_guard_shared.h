@@ -18,12 +18,12 @@
 #define WFGD_END_LIMIT       0x04761FE0u
 #define WFGD_NCRS_SAFE_PA    0x14761FF0u
 #define WFGD_MAGIC           0x57464744u /* "WFGD" LE */
-#define WFGD_VERSION         0x00010005u
+#define WFGD_VERSION         0x00010007u
 #define WFGD_MAX_PATCHES     128u
 
 /* Live bitmask in wfgd_ctrl_t.wifi_flags (+0x44) reporting active wireless / sleep / poweroff state */
 #define WFGD_WF_NET_STATE      0x01u /* *(u32 *)0x05EC2DA4 != 0 */
-#define WFGD_WF_TOP_STATE      0x02u /* *(u32 *)0x05EC7098 in {2, 7, 8, 9, 10} (Wi-Fi / Sleep / BT Remote Wakeup) */
+#define WFGD_WF_TOP_STATE      0x02u /* *(u32 *)0x05EC7098 in {2 non-play, 7, 8, 9, 10} (Wi-Fi / Sleep / BT Remote Wakeup) */
 #define WFGD_WF_AP_LATCH       0x04u /* *(u32 *)0x05F76674 != 0 (cleared by 0x0412D32A teardown) */
 #define WFGD_WF_NETMW_SESS     0x08u /* *(u32 *)0x05EC2DB4 != 0 (cleared by 0x0412F6DE stop) */
 #define WFGD_WF_PB5_DRV_RUN    0x10u /* WifiDrv_IsRunning @ 0x04213556 -> *(u32 *)0x089B44F8 != 0 */

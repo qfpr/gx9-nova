@@ -50,6 +50,11 @@ extern uint8_t g_gx9_live_switch;
 extern int ui_lut_strength;
 extern int gx9_organic_iq, gx9_split_hi, gx9_split_sh, gx9_split_str, gx9_jpeg_hq;
 extern int gx9_grain_iso_atten, gx9_bw_filter, gx9_awb_lock;
+#ifdef GX9_FLASH_ENH
+extern int gx9_flash_wants_afae_key(void);
+extern int gx9_flash_on_short_afae(void);
+static uint8_t g_afae_fel_swallow = 0u;
+#endif
 
 static uint8_t  g_float_open = 0;
 static uint8_t  g_float_inited = 0;
@@ -837,6 +842,15 @@ void gx9_float_tick(uint32_t *key_status)
     }
 
     if (!g_float_open) {
+#ifdef GX9_FLASH_ENH
+        if (g_afae_fel_swallow) {
+            if (keys & K_AFAE) {
+                if (key_status) *key_status &= ~K_AFAE;
+            } else {
+                g_afae_fel_swallow = 0u;
+            }
+        }
+#endif
         if (g_afae_tap_ticks > 0u) {
             if (key_status) *key_status |= K_AFAE;
             g_afae_tap_ticks--;
@@ -867,17 +881,36 @@ void gx9_float_tick(uint32_t *key_status)
                 }
             } else if (!(keys & K_AFAE)) {
                 if (g_afae_from_lv && g_afae_hold_cnt > 0u && g_afae_hold_cnt < FL_HOLD_TICKS) {
-                    g_afae_tap_ticks = 6u;
-                    if (key_status) *key_status |= K_AFAE;
-                    g_afae_tap_ticks--;
+#ifdef GX9_FLASH_ENH
+                    if (!gx9_flash_on_short_afae())
+#endif
+                    {
+                        g_afae_tap_ticks = 6u;
+                        if (key_status) *key_status |= K_AFAE;
+                        g_afae_tap_ticks--;
+                    }
                 }
                 g_afae_from_lv = 0u;
                 g_afae_hold_cnt = 0u;
             }
         } else {
-            /* Never intercept or delay AF/AE LOCK while half-pressing shutter (S1), shooting, or outside plain LV! */
+            /* Never intercept or delay AF/AE LOCK while shooting or outside plain LV
+             * (except FEL toggle when flash TTL firing is active & permitted during S1 or when Quick Card is OFF)! */
             g_afae_from_lv = 0u;
             g_afae_hold_cnt = 0u;
+#ifdef GX9_FLASH_ENH
+            if (!gx9_screen_lock && p_plain_shooting() &&
+                !(keys & (0x02u | K_MOVIE | K_PLAY)) &&
+                (!gx9_quick_card || (keys & K_HALF)) &&
+                gx9_flash_wants_afae_key()) {
+                if (rising & K_AFAE) {
+                    g_afae_tap_ticks = 0u;
+                    g_afae_fel_swallow = 1u;
+                    if (key_status) *key_status &= ~K_AFAE;
+                    gx9_flash_on_short_afae();
+                }
+            }
+#endif
         }
         return;
     }

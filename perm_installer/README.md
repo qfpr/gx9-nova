@@ -54,7 +54,7 @@ python3 gx9_perm_wizard.py
 #### 第 1 步：进入工程模式并临时解锁内存验签公钥（不写闪存，断电即复原）
 1. 相机装入满电电池，电源开关拨至 `OFF`；
 2. 同时按住 **`[回放 ▶]` + `[AF/AE LOCK]` + `[方向键右]`** 三个键不放，将电源拨至 `ON` 开机，用 USB 数据线连接电脑；  
-   *（若机身当前已在内存中运行 NOVA `v1.0.2` / `v1.0.2A` / `v1.0.2C`，也可免关机：在 NOVA 菜单开启 **`USB 工程模式`** —— `v1.0.2C` / `v1.0.2A` 位于 `操作与系统 → USB 连接模式 → 工程模式`，`v1.0.2` 位于 `工具 → USB 工程模式` —— 退回实时取景直接插线即可进入 `04DA:2370`）*
+   *（若机身当前已在内存中运行 NOVA `v1.0.2` ~ `v1.0.2D`，也可免关机：在 NOVA 菜单开启 **`USB 工程模式`** —— `v1.0.2A` ~ `v1.0.2D` 位于 `操作与系统 → USB 连接模式 → 工程模式`，`v1.0.2` 位于 `工具 → USB 工程模式` —— 退回实时取景直接插线即可进入 `04DA:2370`）*
 3. 运行对应系统的解锁工具：
    - **macOS (Apple Silicon & Intel)**：
      ```bash
@@ -84,7 +84,7 @@ python3 build_gx9_firmware.py --official /path/to/GX9__V15.bin
 2. 将 SD 卡根目录清空（**刷机时卡根目录不要放 `GX9LDR.BIN`**），把 `out/step1_key/GX9__V15.bin` 拷入 SD 卡根目录并**安全弹出 SD 卡**；
 3. 将 SD 卡插入相机，按 **回放键 `[▶]`** → 屏幕弹出版本升级提示 → 选择 **「是」**，等待进度条走完自动重启；
 4. 关机取出 SD 卡插回电脑，将卡上的文件替换为 `out/step2_loader/GX9__V15.bin`，**安全弹出**后插回相机，开机按 **回放键 `[▶]`** → 选择 **「是」** 完成第二次升级（此时机身已有自定义公钥，无需再连电脑）；
-5. 升级完成后，删掉 SD 卡上的 `GX9__V15.bin`，将 **NOVA（最新 `v1.0.2C`、`v1.0.2A` 或经典版 `v1.0.2`）** 的 **`GX9LDR.BIN`、`NOVAZH.BIN`、`NOVALUTS.BIN`** 拷入 SD 卡根目录，插卡开机即可自动加载！（以后升级新版 `GX9LDR.BIN` 也无需再连电脑/手机：覆盖 SD 卡上的 `GX9LDR.BIN` → 关机拔电池 5 秒清掉旧版 DRAM 内存 → 装回电池开机即自动生效）
+5. 升级完成后，删掉 SD 卡上的 `GX9__V15.bin`，将 **NOVA（最新 `v1.0.2D`、`v1.0.2C`、`v1.0.2A` 或经典版 `v1.0.2`）** 的 **`GX9LDR.BIN`、`NOVAZH.BIN`、`NOVALUTS.BIN`** 拷入 SD 卡根目录，插卡开机即可自动加载！（以后升级新版 `GX9LDR.BIN` 也无需再连电脑/手机：覆盖 SD 卡上的 `GX9LDR.BIN` → 关机拔电池 5 秒清掉旧版 DRAM 内存 → 装回电池开机即自动生效）
 
 ---
 
@@ -133,7 +133,7 @@ python3 gx9_perm_wizard.py
 
 ### Option 2 — Manual CLI Steps
 1. **Unlock RAM pubkey (RAM-only, zero flash write)**:
-   - Power `OFF`, hold **`[Playback ▶] + [AF/AE LOCK] + [Right]`**, switch `ON`, and connect USB *(or if NOVA `v1.0.2` / `v1.0.2A` / `v1.0.2C` is already running in RAM, enable `USB Service Mode` in NOVA and plug USB in Live View)*.
+   - Power `OFF`, hold **`[Playback ▶] + [AF/AE LOCK] + [Right]`**, switch `ON`, and connect USB *(or if NOVA `v1.0.2` – `v1.0.2D` is already running in RAM, enable `USB Service Mode` in NOVA and plug USB in Live View)*.
    - Run the OS binary:
      - macOS: `./bin/gx9-perm-tool-macos-universal --unlock`
      - Windows: `.\bin\gx9-perm-tool-windows-x64.exe --unlock`
@@ -146,7 +146,7 @@ python3 gx9_perm_wizard.py
    - **Keep the camera powered ON** and unplug USB *(note: opening the GX9 bottom battery/SD door does NOT cut power — just do not release the blue battery latch or flip the power switch `OFF`)*.
    - Copy `out/step1_key/GX9__V15.bin` to an empty SD card root (no `GX9LDR.BIN`), safely eject, insert into the camera, press **Playback `[▶]`** → select **Yes** and wait for reboot.
    - Replace the SD card file with `out/step2_loader/GX9__V15.bin`, safely eject, insert, power `ON`, press **Playback `[▶]`** → select **Yes**.
-   - Delete `GX9__V15.bin` from the SD card and copy NOVA (`v1.0.2C` / `v1.0.2A` / `v1.0.2`) files (`GX9LDR.BIN`, `NOVAZH.BIN`, `NOVALUTS.BIN`) to the SD card root. From now on NOVA auto-boots even after battery swaps — and future `GX9LDR.BIN` upgrades only require overwriting `GX9LDR.BIN` on the SD card and pulling the battery for 5 s.
+   - Delete `GX9__V15.bin` from the SD card and copy NOVA (`v1.0.2D` / `v1.0.2C` / `v1.0.2A` / `v1.0.2`) files (`GX9LDR.BIN`, `NOVAZH.BIN`, `NOVALUTS.BIN`) to the SD card root. From now on NOVA auto-boots even after battery swaps — and future `GX9LDR.BIN` upgrades only require overwriting `GX9LDR.BIN` on the SD card and pulling the battery for 5 s.
 
 ### 4 Hardware Failsafes & 1-Step PC-Free Stock Uninstall
 1. **Remove SD / `GX9LDR.BIN` = 100% Stock**: Booting without `GX9LDR.BIN` runs untouched stock V1.5.

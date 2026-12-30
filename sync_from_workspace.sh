@@ -23,6 +23,7 @@ cp "$WS/nova/gx9_plat.c" \
    "$WS/nova/gx9_natmenu.inc" \
    "$WS/nova/gx9_natmenu_font.inc" \
    "$WS/nova/gx9_waveform.inc" \
+   "$WS/nova/gx9_flash.inc" \
    "$HERE/src/"
 cp "$WS/nova/inc/stdio.h" "$WS/nova/inc/string.h" "$WS/nova/inc/wifi_guard_shared.h" "$HERE/src/inc/"
 cp "$WS/nova/stub/loader_stub.c" "$WS/nova/stub/og_usb_patch.c" "$WS/nova/stub/wifi_guard.c" "$HERE/src/stub/"
@@ -76,7 +77,8 @@ for f in GX9LDR.BIN NOVAZH.BIN NOVALUTS.BIN GX9_NOVA_Loader.apk \
 done
 for f in GX9-NOVA-v1.0.2.zip GX9-NOVA-v1.0.2.zip.sha256 \
          GX9-NOVA-v1.0.2A.zip GX9-NOVA-v1.0.2A.zip.sha256 \
-         GX9-NOVA-v1.0.2C.zip GX9-NOVA-v1.0.2C.zip.sha256; do
+         GX9-NOVA-v1.0.2C.zip GX9-NOVA-v1.0.2C.zip.sha256 \
+         GX9-NOVA-v1.0.2D.zip GX9-NOVA-v1.0.2D.zip.sha256; do
   if [ -f "$WS/dist/$f" ]; then
     cp "$WS/dist/$f" "$HERE/release_assets/"
   fi
@@ -86,6 +88,9 @@ if [ -f "$WS/_build/gx9_nova/releases/1.0.2A/GX9LDR.BIN" ]; then
 fi
 if [ -f "$WS/_build/gx9_nova/releases/1.0.2C/GX9LDR.BIN" ]; then
   cp "$WS/_build/gx9_nova/releases/1.0.2C/GX9LDR.BIN" "$HERE/release_assets/GX9LDR-v1.0.2C.BIN"
+fi
+if [ -f "$WS/_build/gx9_nova/releases/1.0.2D/GX9LDR.BIN" ]; then
+  cp "$WS/_build/gx9_nova/releases/1.0.2D/GX9LDR.BIN" "$HERE/release_assets/GX9LDR-v1.0.2D.BIN"
 fi
 
 echo "==> Running clean-room pre-push audit (checking for unexpected binaries)..."

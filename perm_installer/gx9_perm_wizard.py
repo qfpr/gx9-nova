@@ -59,7 +59,7 @@ def main() -> int:
     print("\n--- 第 1 步：连接相机工程模式解锁内存验签公钥 (RAM Only) ---")
     print("  1. 相机装入【满电电池】，电源拨至 OFF")
     print("  2. 同时按住 [回放 ▶] + [AF/AE LOCK] + [方向键右] 不放，拨至 ON 开机")
-    print("     （若机身已在运行 NOVA v1.0.2 / v1.0.2A / v1.0.2C，也可直接在菜单开启 USB 工程模式，退回取景直接插线）")
+    print("     （若机身已在运行 NOVA v1.0.2 ~ v1.0.2D，也可直接在菜单开启 USB 工程模式，退回取景直接插线）")
     print("  3. 用 USB 数据线将相机连接至电脑")
     input("连接好后按回车继续 / Press Enter when connected...")
 
@@ -99,7 +99,7 @@ def main() -> int:
     print("  3. 第 1 次升级完成关机后，将 SD 卡插回电脑替换根目录的 GX9__V15.bin 为：")
     print(f"     {OUT_DIR / 'step2_loader' / 'GX9__V15.bin'}")
     print("     安全弹出插回相机 -> 开机按回放键 [▶] -> 选择「是」完成第 2 次升级（写入 V2 SD 引导桩）")
-    print("  4. 升级完成后删掉 SD 卡上的 GX9__V15.bin，拷入 NOVA 三件套（v1.0.2C / v1.0.2A / v1.0.2）：")
+    print("  4. 升级完成后删掉 SD 卡上的 GX9__V15.bin，拷入 NOVA 三件套（最新 v1.0.2D / v1.0.2C / v1.0.2A / v1.0.2）：")
     print("     GX9LDR.BIN + NOVAZH.BIN + NOVALUTS.BIN -> 以后无论换电池还是开关机均自动加载！")
     print(f"  5. 请妥善备份 {OUT_DIR / 'restore_stock' / 'GX9__V15.bin'}（随时放卡按 [▶] 一键还原 100% 官方原厂）。")
     return 0

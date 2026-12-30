@@ -1,12 +1,35 @@
-# GX9 NOVA `v1.0.2C` & `v1.0.2A` Deep-Dive Guide: Native Stock-Menu Fusion, Touch-Draggable Live Waveform & 60 Hz Smoothness
+# GX9 NOVA `v1.0.2D` / `v1.0.2C` / `v1.0.2A` Deep-Dive Guide: Native Stock-Menu Fusion, Flash Enhancement Suite, Live Waveform & 60 Hz Smoothness
 
 **English** | [简体中文](zh/NATIVE_MENU_1.0.2A.md)
 
-This guide documents the architecture, simulator screenshot tour, **touch-draggable Live Luminance Waveform (`v1.0.2C`, Rear LCD + Rangefinder LVF)**, **closed-loop Left-Rail navigation handoff (`v1.0.2C`)**, byte-level slimming breakdown, `60 Hz` VBlank AVIO rendering pipeline, and complete UX/hierarchy changelog of **`gx9-nova v1.0.2C` & `v1.0.2A` (Native Panasonic Stock-Menu Fusion Edition)**.
+This guide documents the architecture, 22-screenshot simulator tour, **Flash Enhancement Suite (`v1.0.2D`: Built-in Single Pre-Flash, Universal Built-in/Hotshoe FEL Lock & `WFGD v1.0.7` Playback-Safe Zero-Reload Persistence)**, **touch-draggable Live Luminance Waveform (`v1.0.2C`, Rear LCD + Rangefinder LVF)**, **closed-loop Left-Rail navigation handoff (`v1.0.2C`)**, byte-level slimming breakdown, `60 Hz` VBlank AVIO rendering pipeline, and complete UX/hierarchy changelog of **`gx9-nova v1.0.2D`, `v1.0.2C` & `v1.0.2A` (Native Panasonic Stock-Menu Fusion Edition)**.
 
 ---
 
-## 0. What's New in `v1.0.2C` (2026-12-29)
+## 0A. What's New in `v1.0.2D` (2026-12-30)
+
+1. **#26 GX9-Exclusive Feature — Built-in Single Pre-Flash (`MENU → ✨ → Exposure & Shutter → Built-in 1-Preflash`: `OFF / ON`, default `ON`)**:
+   - Suppresses stock GX9 V1.5's redundant 2nd built-in xenon TTL pre-flash (`0x0424F3FC` / `0x0424F64C`) while preserving 100% of native TTL metering accuracy, slow-sync, and red-eye logic — reducing built-in TTL capture from up to 3 pulses down to **1 metering pre-flash + 1 main flash** to prevent involuntary portrait eye-blinks across the ~8-frame (`~133 ms`) CMOS metering interval.
+2. **#27 GX9-Exclusive Feature — Universal Built-in & Hotshoe Flash Exposure Lock (`MENU → ✨ → Exposure & Shutter → Flash Exp. Lock`: `OFF / Manual Key / Auto 1st Shot`, default `Manual Key`)**:
+   - **0-Pre-Flash Instant Locked Firing Across Built-in Xenon & External M43 TTL Speedlights**:
+     - **Built-in Xenon Flash**: Converts Shot #1's solved TTL Guide Number (`0x05F7DCD2`) into exact `Q8.8 EV` power ratio and routes Panasonic's Master `S2` Dispatcher (`0x04250CD8`) directly into the **0-pre-flash firing path (`0x0424EF94 → 0x0424F070`)**, penetrating Core-0's `S2`-latched `menu_cfg` copy (`[s2_pkt + 0x328][0xBF]`) and scaling the hardware IGBT discharge duration LUT (`0x0424DF9C`).
+     - **External M43 TTL Hotshoe Speedlights (Panasonic / Olympus / Godox `0x55 0x09` protocol)**: Bypasses the 2-stage hotshoe pre-flash sequence (`0x0424D9CE`) and writes the locked `1/8 EV` power directly to the native M43 TTL main-flash wire byte (`0x0634F803 = (code << 1) | 1`).
+   - **Zero-Conflict `AF/AE LOCK` Dual Action**: When flash is closed/off, short-pressing `AF/AE LOCK` passes 100% through to native AF/AE Lock; when flash is open & ready in TTL mode, **short-press (`< 0.40 s`)** toggles cyan armed **`● FEL --`** / amber locked **`● FEL 1/16`** centered directly beneath Panasonic's top-bar `⚡` flash icon (across both `864×480` LCD and `1280×720` LVF), while **long-press (`≥ 0.40 s`)** opens the 4-tab Floating Card without unlocking FEL; **`Auto 1st Shot`** auto-arms on flash open and locks automatically after Shot #1.
+   - **Live Flash Adjust (`±EV`) Tracking & Hardware Safety Gates**: Adjusting stock Flash Adjust (`±1/3 EV` to `±3 EV`) scales output and HUD readout (`● FEL 1/16+0.3` → `● FEL 1/8`) in real time; survives xenon recharge windows, auto-unlocks within `~200 ms` on physical pop-down (even while the 300V capacitor remains charged `0x83`) or hotshoe power-off, and pauses/hides automatically in Electronic Shutter `[E]` / Silent Mode.
+3. **`WFGD v1.0.7` — Playback-Safe Zero-Reload 3D LUT & FEL Persistence**:
+   - Whitelists genuine Wi-Fi screens (`0x7001 / 0x7024 / 0x707C / 0x70A0`) under `top_state == 2` so dual-core `REC ↔ PLAY` transitions when pressing `[▶]` Photo Playback trigger **`0` unloads, `0 ms` instant 3D LUT & Live Waveform return, and 100% FEL lock retention**, while genuine Wi-Fi, BLE `Remote Wakeup` / sleep (`top_state` `{7, 8, 9}`), and soft power-off still restore all hooks (including all 10 flash callsites) byte-for-byte in `< 150 ms`.
+
+| `Exposure & Shutter → Built-in 1-Preflash & Flash Exp. Lock` (`v1.0.2D`) | Pre-Shot Armed `● FEL --` Cyan Capsule Beneath Top-Bar `⚡` Icon |
+|---|---|
+| ![Flash Suite Menu](images/37_v102d_menu_flash_suite.png) | ![Live View FEL Armed Capsule](images/38_v102d_liveview_fel_armed.png) |
+
+| Locked `● FEL 1/16` Amber Capsule (0-Preflash Instant Firing + Live `±EV`) | Factory Pure-Black `Version & Body Info [Ver.1.0.2D]` Screen |
+|---|---|
+| ![Live View FEL Locked Capsule](images/39_v102d_liveview_fel_locked.png) | ![Version & Body Info Ver.1.0.2D](images/40_v102d_version_body_info.png) |
+
+---
+
+## 0B. What's New in `v1.0.2C` (2026-12-29)
 
 1. **#25 GX9-Exclusive Feature — Touch-Draggable Lumix-Native Live Luminance Waveform (`MENU → ✨ → Viewfinder & Display → Live Waveform`: `OFF / ON`)**:
    - **Zero-Frame-Drop Hardware `48×36` Spatial Grid**: Directly reads Venus Engine's `48×36` (`1,728`-zone) hardware spatial metering buffer (`0x05EC5F78` `+0x0880` Y / `+0x1600..+0x3100` RGB, honoring active `4:3 / 3:2 / 16:9 / 1:1` aspect ratio `0x06138470`) with **zero CPU YUV frame scanning** and **0% Live-View frame drop**, evaluated through the live Venus Display Pipe (`type == 0`) 28-segment tone curve (`gx9_ip_push_hook`) or active NOVA Look, `Cinelike D / V`, Tone Tuner, 9×9×9 hardware 3D LUT, B&W Optical Filter, and Digital ND preview dimming (`144` columns × `80` IRE rows, `0 / 25 / 50 / 75 / 100%` IRE graticule).
@@ -169,27 +192,27 @@ flowchart LR
 | **Hold `AF/AE LOCK` vs. Screen Lock** | Early slim draft collided with screen lock | **Cleanly separated + upgraded 4-Tab Live-View Floating Card**: Hold `AF/AE LOCK` (~0.4 s) opens `Recipe \| Film \| LUT \| Tone` (real-time WYSIWYG Live-View tuning for Tone Tuner, 8-Band HSV `±60°` Colour Mixer Saturation & Hue, Split Toning, B&W Filter, Texture & AWB Lock; redundant `DISP. Live Preview` removed from main-menu popups); `Screen & Key Lock` unlocks via **Hold `MENU` (~0.6 s)** |
 | **`Version & Body Info`** | Occupied a separate top-level tab | Placed at the end of `Operation & System`, rendered in **authentic pure-black Panasonic `Version Disp.` style** with orange badges (`Ver.1.0.2A`, `Ver.1.5`, hardware shutter count, live battery `% + V`) |
 
-### 2. Full 6-Category Menu Map (`v1.0.2C`)
+### 2. Full 6-Category Menu Map (`v1.0.2D`)
 
 | 2nd-Level Category | Items (Top to Bottom) |
 |---|---|
 | **1. `Colour & Film`** (`色彩与胶片`)<br>*(8 items — 1 single page)* | `▶ Look` · `▶ Live LUT` · `▶ Film Recipes` · `Strength` · `Film variant` · `Film WB` · `WB warmth` · `WB tint` |
 | **2. `Tone & Grain`** (`影调与颗粒`)<br>*(11 items — submenus grouped at top)* | `▶ Tone tuner` · `▶ Colour mixer` · `▶ Split Toning` · `Cinelike curve (OFF / Cinelike D / Cinelike V)` · `B&W colour filter` · `Grain (photos)` · `ISO Grain Atten` · `Texture (video / live)` · `Organic IQ` · `Super-Fine JPEG (95%/98%)` · `Lock AWB` |
 | **3. `Video & Bitrate`** (`视频与码率`)<br>*(8 items — 1 single page)* | `Remove 29:59 limit` · `4K bitrate (Stock 100M/125M/150M/200M)` · `FHD 60p bitrate (Stock 28M/42M)` · `Open Gate (4:3 30p)` · `4K 24p (True 24.00p)` · `V-Log View Assist` · `Synchro Scan` · `Frequency` |
-| **4. `Exposure & Shutter`** (`曝光与快门`)<br>*(10 items)* | `Exposure comp. in M` · `ETTR Highlight Protect` · `Digital ND (ND2–ND8)` · `ND alignment (Handheld/Tripod/Background)` · `Gyro Valley Shutter (OFF/Smart Slow SS/Always 300ms/Short 120ms)` · `Min. shutter speed` · `ISO Auto min. (photo)` · `ISO Auto max. (photo)` · `ISO Auto max. (video)` · `▶ Exposure offset adjust` |
+| **4. `Exposure & Shutter`** (`曝光与快门`)<br>*(12 items)* | `Exposure comp. in M` · `ETTR Highlight Protect` · `Digital ND (ND2–ND8)` · `ND alignment (Handheld/Tripod/Background)` · `Gyro Valley Shutter (OFF/Smart Slow SS/Always 300ms/Short 120ms)` · `Min. shutter speed` · **`Built-in 1-Preflash (OFF/ON)`** *(`v1.0.2D`)* · **`Flash Exp. Lock (OFF/Manual Key/Auto 1st Shot)`** *(`v1.0.2D`)* · `ISO Auto min. (photo)` · `ISO Auto max. (photo)` · `ISO Auto max. (video)` · `▶ Exposure offset adjust` |
 | **5. `Viewfinder & Display`** (`取景辅助与显示`)<br>*(13 items)* | `Frame guide` · `Outside the frame` · `Safe area` · `Composition Guides` · `Half-Press Shake HUD (OFF/Standard/Relaxed/Sensitive)` · **`Live Waveform (OFF/ON)`** *(`v1.0.2C`)* · `Battery Readout` · `Status chip in live view` · `Red frame while recording` · `Silent Shutter Flash` · `Clean level gauge` · `Compact histogram` · `▶ Night mode (LCD/EVF)` |
-| **6. `Operation & System`** (`操作与系统`)<br>*(10 items)* | `Quick LUT card (Hold AF/AE LOCK)` · `Before/After (Hold DISP./Fn1)` · `Screen & Key Lock` · `Boot Default Mode` · `Save Current as Boot Default` · `Restore Boot Default` · `USB Mode (PC Storage/Service USB)` · `Language (简体中文/English)` · `Reset NOVA settings` · `▶ Version & Body Info (Ver.1.0.2C)` |
+| **6. `Operation & System`** (`操作与系统`)<br>*(10 items)* | `Quick LUT card (Hold AF/AE LOCK)` · `Before/After (Hold DISP./Fn1)` · `Screen & Key Lock` · `Boot Default Mode` · `Save Current as Boot Default` · `Restore Boot Default` · `USB Mode (PC Storage/Service USB)` · `Language (简体中文/English)` · `Reset NOVA settings` · `▶ Version & Body Info (Ver.1.0.2D)` |
 
 ---
 
 ## 7. Installation, Upgrading & Running the Emulator
 
 ### 1. Installing or Upgrading on Real DC-GX9 V1.5 Hardware
-1. Download **`GX9-NOVA-v1.0.2C.zip`** and copy `SD/GX9LDR.BIN`, `SD/NOVAZH.BIN`, and `SD/NOVALUTS.BIN` to the root of your SD card *(upgrading from `v1.0.1`, `v1.0.2`, or `v1.0.2A` only requires overwriting **`GX9LDR.BIN`**, `1,368,660` bytes, `SHA-256: 1543eca82815329645b7d9da6a63f3bb677b8a3ca046067cc8cc08571df4255a`; keep `NOVAZH.BIN` and `NOVALUTS.BIN` on the card as `NOVAZH.BIN` is used by the Live-View `AF/AE LOCK` Floating Card and HUD chips)*.
+1. Download **`GX9-NOVA-v1.0.2D.zip`** and copy `SD/GX9LDR.BIN`, `SD/NOVAZH.BIN`, and `SD/NOVALUTS.BIN` to the root of your SD card *(upgrading from `v1.0.1`, `v1.0.2`, `v1.0.2A`, or `v1.0.2C` only requires overwriting **`GX9LDR.BIN`**, `1,377,620` bytes, `SHA-256: 14bb323e4335773b6233c2065bbb8df5b1fe615921249c15e1785b0907204b85`; keep `NOVAZH.BIN` and `NOVALUTS.BIN` on the card as `NOVAZH.BIN` is used by the Live-View `AF/AE LOCK` Floating Card and HUD chips)*.
 2. Power the camera **OFF**, **remove the battery for 5–10 seconds** to clear previous DRAM self-refresh state, reinsert the battery and SD card, and load NOVA once via the Android USB-OTG APK or Desktop RAM Loader *(V2 Permanent SD Auto-Boot Base users simply power ON after reinserting the battery — no PC/phone needed)*.
-3. Press `MENU`, select the 7th root tab **`✨`**, verify **`NOVA Firmware [Ver.1.0.2C]`** under `Operation & System → Version & Body Info`, and enable **`Live Waveform`** under `Viewfinder & Display`.
+3. Press `MENU`, select the 7th root tab **`✨`**, verify **`NOVA Firmware [Ver.1.0.2D]`** under `Operation & System → Version & Body Info`; `Built-in 1-Preflash (ON)` and `Flash Exp. Lock (Manual Key)` under `Exposure & Shutter` are enabled out of the box.
 
-### 2. Launching `v1.0.2C` in the GX9 QEMU Virtual Camera Emulator
+### 2. Launching `v1.0.2D` in the GX9 QEMU Virtual Camera Emulator
 ```bash
 ./tools/run_nova_natmenu.sh
 ```

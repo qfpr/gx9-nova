@@ -2,12 +2,12 @@
 
 **English** | [简体中文](zh/FEATURES_AND_CHANGES.md)
 
-This document lists **every feature present in `gx9-nova`** (covering both the latest **`v1.0.2C` / `v1.0.2A` 6-Category Native Stock-Menu Fusion Edition** and the classic **`v1.0.2` 7-Tab Card Edition**), followed by a complete record of **every feature removed, simplified, or renamed compared to upstream GX80/GX85 NOVA**.
+This document lists **every feature present in `gx9-nova`** (covering both the latest **`v1.0.2D` / `v1.0.2C` / `v1.0.2A` 6-Category Native Stock-Menu Fusion Edition** and the classic **`v1.0.2` 7-Tab Card Edition**), followed by a complete record of **every feature removed, simplified, or renamed compared to upstream GX80/GX85 NOVA**.
 
 > [!TIP]
-> **`v1.0.2C` / `v1.0.2A` (Native Stock-Menu Fusion + Live Waveform Edition) Hierarchy & Slimming Summary**:
-> - `v1.0.2C` retains 100% of the GX9-exclusive imaging & stabilization features below — **and adds the 25th GX9-exclusive feature, Touch-Draggable Live Luminance Waveform (`Viewfinder & Display → Live Waveform`)** — while organizing everything directly inside Panasonic's stock `MENU` (7th root icon **`✨`**) into **6 high-cohesion categories** (`Colour & Film`, `Tone & Grain`, `Video & Bitrate`, `Exposure & Shutter`, `Viewfinder & Display`, `Operation & System`);
-> - Strips `~360 KB` of legacy card UI code, 3D physical canister textures, and 197 KB of unused fonts/icons, and retires the redundant **`Open NOVA with`** and **`Touch control`** menu rows (both dual entry and full touch/drag remain permanently active). See **[NATIVE_MENU_1.0.2A.md](NATIVE_MENU_1.0.2A.md)** for the full 6-category map and 18 simulator screenshots.
+> **`v1.0.2D` / `v1.0.2C` / `v1.0.2A` (Native Stock-Menu Fusion + Flash Enhancement Suite + Live Waveform Edition) Hierarchy & Slimming Summary**:
+> - `v1.0.2D` retains 100% of the GX9-exclusive imaging & stabilization features below — **adding #25 Touch-Draggable Live Luminance Waveform (`v1.0.2C`) plus #26 Built-in Single Pre-Flash & #27 Universal Built-in/Hotshoe Flash Exposure Lock (`v1.0.2D`, paired with `WFGD v1.0.7` Playback-safe persistence)** — while organizing everything directly inside Panasonic's stock `MENU` (7th root icon **`✨`**) into **6 high-cohesion categories** (`Colour & Film`, `Tone & Grain`, `Video & Bitrate`, `Exposure & Shutter`, `Viewfinder & Display`, `Operation & System`);
+> - Strips `~360 KB` of legacy card UI code, 3D physical canister textures, and 197 KB of unused fonts/icons, and retires the redundant **`Open NOVA with`** and **`Touch control`** menu rows (both dual entry and full touch/drag remain permanently active). See **[NATIVE_MENU_1.0.2A.md](NATIVE_MENU_1.0.2A.md)** for the full 6-category map and 22 simulator screenshots.
 
 ---
 
@@ -54,6 +54,8 @@ This document lists **every feature present in `gx9-nova`** (covering both the l
 | **高光保护 (ETTR Highlight Protect)** ★ | Choice | **GX9 Exclusive**: Reads Venus 128-bin hardware histogram (`0x7C056800`) and dynamically biases AE (`-0.7 / -1.0 / -1.3 EV`) to preserve highlights. |
 | **数字 ND (Digital ND)** ★ | Choice | **GX9 Exclusive (NEW in V1.0.1)**: `Off / ND2 / ND4 / ND6 / ND8` (`2 / 4 / 6 / 8` merged frames via Venus `M5` hardware compositor in `A` mode single JPEG or `SCN 17`; captures `N + 1` frames skipping Frame 1 settling shake, dims Live View via AVIO gamma, holds iris `1/1`, and mutes trailing electronic shutter clicks — see [DIGITAL_ND.md](DIGITAL_ND.md)). |
 | **ND 对齐 (ND alignment)** ★ | Choice | **GX9 Exclusive (NEW in V1.0.1)**: `Handheld / Tripod / Background` — 12-zone 2D + medoid handheld registration (`X ±129 px, Y ±97 px` at `4:3 L`), zero-shift tripod stacking, or `4:3 L` foreground-water separation & read-only `1.6875 MHz` gyro/O.I.S. stationary-mount protection (`12-35mm F2.8`). |
+| **内闪单次预闪 (Built-in 1-Preflash)** ★ | Toggle | **GX9 Exclusive (NEW in V1.0.2D, `Exposure & Shutter`, default `ON`)**: Suppresses stock GX9 V1.5's redundant 2nd built-in xenon TTL pre-flash (`0x0424F3FC` / `0x0424F64C`) while keeping native TTL accuracy, slow-sync, and red-eye logic intact — reducing built-in TTL to 1 metering pre-flash + 1 main flash to prevent portrait subject eye-blinks. |
+| **闪光曝光锁 (Flash Exp. Lock / FEL)** ★ | Choice | **GX9 Exclusive (NEW in V1.0.2D, `Exposure & Shutter`, default `Manual Key`)**: `OFF / Manual Key / Auto 1st Shot` — 0-pre-flash locked firing across both built-in xenon IGBT (`0x0424DF9C` + Core-0 `S2` snapshot penetration) and external M43 TTL hotshoe speedlights (`0x55 0x09` `1/8 EV` wire byte `0x0634F803`); coexists cleanly with `AF/AE LOCK` (short-press FEL vs. long-press 4-tab Floating Card), tracks native Flash Adjust `±EV` live, survives capacitor recharge, auto-unlocks on charged-capacitor pop-down, and renders `● FEL -- / 1/xx` beneath top-bar `⚡` (paired with `WFGD v1.0.7` Playback-safe zero-reload persistence). |
 | **Auto-ISO min / max / min shutter** | Submenu | Custom Auto-ISO floor, ceiling, and minimum shutter speed limits. |
 | **Exposure offset (Multi / Centre / Spot)** | Submenu | Per-metering-mode `±1 EV` calibration offset via AE packer hook (`0x04225C1E`). |
 
@@ -73,7 +75,7 @@ This document lists **every feature present in `gx9-nova`** (covering both the l
 ### 5. Interface (`界面`)
 | Menu Item | Type | Description |
 |---|---|---|
-| **Language** | Choice | Simplified to **`简体中文` / `English`** (keeps CJK glyph store resident in both modes so all 25 GX9-exclusive labels never render `?`). |
+| **Language** | Choice | Simplified to **`简体中文` / `English`** (keeps CJK glyph store resident in both modes so all 27 GX9-exclusive labels never render `?`). |
 | **Accent colour** | Choice | `Lumix yellow / Leica red / Teal / Mono`. |
 | **Open NOVA with** | Choice | `Hold MENU / Hold DISP. / Hold Fn1` (short press keeps normal camera function). |
 | **Status chip in live view** | Toggle | Shows compact active look / LUT chip at top center in Live View. |
@@ -96,7 +98,7 @@ This document lists **every feature present in `gx9-nova`** (covering both the l
 ### 7. About (`关于`)
 | Menu Item | Value | Description |
 |---|---|---|
-| **NOVA** | `Ver.1.0.2C` (`GX9 V1.0.2`) | RAM-only SD card payload; battery pull clears RAM completely. |
+| **NOVA** | `Ver.1.0.2D` (`GX9 V1.0.2`) | RAM-only SD card payload; battery pull clears RAM completely. |
 | **Firmware** | `DC-GX9 V1.5` | Target Panasonic firmware version. |
 | **Shutter count** | Live integer | Reads GX9's real hardware shutter counter from EEPROM (`0x03EB5A04`). |
 | **电池电量 (Battery)** ★ | Live `% + V` | Real-time battery percentage & 2-decimal voltage (`0x7F030014`, also shown in NOVA top bar). |
@@ -129,4 +131,4 @@ To ensure 100% reliability on real DC-GX9 V1.5 hardware and eliminate every non-
 2. **Cinelike D / V in Photo Style (`Looks`)** → Renamed to **`Cinelike D 平坦曲线`** (`Cinelike D Flat Curve`), moved under `Looks`, and switched from `native_changed` to `look_changed` so it honestly reflects applying the Cinelike D curve in NOVA (with an embedded 7-size RLE glyph for `坦` `U+5766` inside `GX9LDR.BIN` so it never displays `?`).
 3. **4K 24p (`Video`)**: Simplified from 4 redundant options (`Off / 24.00p crop / 23.98p full width / 24.00p full width`) to **`Off` / `True 24.00p`** (`关闭 / 真 24.00p`), matching the two distinct behaviors actually implemented on GX9.
 4. **Language (`Interface`)**: Simplified from 20 entries (where 18 required an absent `NOVALANG.BIN`) to **`简体中文` / `English`**, while keeping the Chinese glyph store resident in RAM so switching to English never turns GX9 Chinese labels into `????`.
-5. **About → Firmware & Version (`About`)**: Replaced hardcoded GX80 strings (`"1.2 + loader v6"` / `"slim 1"`) with **`"DC-GX9 V1.5"`** and **`"Ver.1.0.2C"`** (`"GX9 V1.0.2"` in classic card UI).
+5. **About → Firmware & Version (`About`)**: Replaced hardcoded GX80 strings (`"1.2 + loader v6"` / `"slim 1"`) with **`"DC-GX9 V1.5"`** and **`"Ver.1.0.2D"`** (`"GX9 V1.0.2"` in classic card UI).

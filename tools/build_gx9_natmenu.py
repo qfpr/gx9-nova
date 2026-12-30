@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Isolated builder for GX9 NOVA 1.0.2C (Native Panasonic Stock-Menu Fusion + Live Waveform Branch).
+"""Isolated builder for GX9 NOVA 1.0.2D (Native Stock-Menu Fusion + Flash Enhancement Suite + Live Waveform Branch).
 
 - Compiles 100% of C modules with -mfloat-abi=soft and enforces a hard 0-VFP/0-NEON
   assembly gate across every object file (preventing Cortex-A7 ThreadX FPEXC=0 traps).
@@ -29,6 +29,8 @@ RELEASE_102_SHA256S = {
     "6ed99c36cfabfa09e9ad3c0f2331d13dee27fe7c16bf28f8215ea14b9450de91",
     "9c599dd1a71e2714bb73feba8df273a17ccfeb8e41392dc1209d5d9963a21f35",
 }
+RELEASE_102A_SHA256 = "0c42ba363fc253075d2afe095ff04d012ae765c9d0db3162506e07be3c490d33"
+RELEASE_102C_SHA256 = "1543eca82815329645b7d9da6a63f3bb677b8a3ca046067cc8cc08571df4255a"
 
 
 def verify_protected_baselines() -> None:
@@ -40,6 +42,14 @@ def verify_protected_baselines() -> None:
     if rel102.exists():
         h2 = hashlib.sha256(rel102.read_bytes()).hexdigest()
         assert h2 in RELEASE_102_SHA256S, f"Protected 1.0.2 hash mismatch: {h2}"
+    rel102a = BASE_NOVA / "releases/1.0.2A/GX9LDR.BIN"
+    if rel102a.exists():
+        h2a = hashlib.sha256(rel102a.read_bytes()).hexdigest()
+        assert h2a == RELEASE_102A_SHA256, f"Protected 1.0.2A hash mismatch: {h2a}"
+    rel102c = BASE_NOVA / "releases/1.0.2C/GX9LDR.BIN"
+    if rel102c.exists():
+        h2c = hashlib.sha256(rel102c.read_bytes()).hexdigest()
+        assert h2c == RELEASE_102C_SHA256, f"Protected 1.0.2C hash mismatch: {h2c}"
 
 
 def _fnv1a(text: str) -> int:
@@ -124,6 +134,12 @@ def make_cn_hooks_nat_source(inc_text: str) -> str:
         "关闭胶片模拟与色调调节后生效": "Active when Film & Tone Tuner are OFF",
         "实时波形图": "Live waveform",
         "在取景画面右下角显示半透明纯白亮度波形图": "Minimalist semi-transparent white luma waveform in bottom-right",
+        "内闪单次预闪": "Single pre-flash",
+        "闪光曝光锁": "FEL lock",
+        "手动按键锁": "Manual key",
+        "首张自动锁": "Auto 1st shot",
+        "跳过二次预闪降低快门延迟（仅内置闪光灯生效）": "Skip 2nd TTL pre-flash to cut lag (built-in flash)",
+        "短按 AF/AE LOCK 锁定 TTL 闪光功率，无预闪触发": "Short-press AF/AE LOCK to lock TTL power (0 pre-flash)",
     }
     for zh_s, en_s in zh2en.items():
         h = _fnv1a(zh_s)
@@ -157,7 +173,7 @@ def make_feat_nat_source() -> str:
 def make_pages_nat_source() -> str:
     s = (BASE_OBJ / "pages_gx9.c").read_text(encoding="utf-8")
     old_v = '#define NOVA_VERSION "GX9 V1.0.2"'
-    new_v = '#define NOVA_VERSION "GX9 V1.0.2C"'
+    new_v = '#define NOVA_VERSION "GX9 V1.0.2D"'
     assert old_v in s
     s = s.replace(old_v, new_v, 1)
 
@@ -277,12 +293,19 @@ static item it_tools[] = {
  {"USB 连接模式", IT_CHOICE, FL_NEW, IC_USB, &gx9_ui_usb_mode, GX9_USB_MODES, 2, 0,0,0,0, gx9_usb_choice_changed, 0, "未插线启用工程路由 (04DA:2370)；已连接时关闭将自动切换至原厂 PC 存储", 0},
  {"半按手抖提示", IT_CHOICE, FL_NEW, IC_VISIBILITY, &gx9_ui_st1a_mode, GX9_ST1A_MODES, 4, 0,0,0,0, gx9_st1a_choice_changed, 0, "半按快门时在左黑边半透明竖条实时显示手抖强弱", 0},
  {"波谷快门", IT_CHOICE, FL_NEW, IC_SHUTTER_SPEED, &gx9_ui_st1b_sel, GX9_ST1B_MODES, 4, 0,0,0,0, gx9_st1b_choice_changed, 0, "半按合焦后全按保持，自动等待手抖波谷瞬间释放快门", 0},
- {"实时波形图", IT_TOGGLE, FL_NEW, IC_EQUALIZER, &gx9_waveform_on, 0,0, 0,0,0,0, gx9_waveform_ui_changed, 0, "取景半透明纯白亮度波形图（按住可自由拖动，选中按 DISP 复位右下角）", 0},"""
+ {"实时波形图", IT_TOGGLE, FL_NEW, IC_EQUALIZER, &gx9_waveform_on, 0,0, 0,0,0,0, gx9_waveform_ui_changed, 0, "取景半透明纯白亮度波形图（按住可自由拖动，选中按 DISP 复位右下角）", 0},
+ {"内闪单次预闪", IT_TOGGLE, FL_NEW, IC_SHUTTER_SPEED, &gx9_single_preflash, 0,0, 0,0,0,0, gx9_flash_ui_changed, 0, "跳过二次预闪降低快门延迟（仅内置闪光灯生效）", 0},
+ {"闪光曝光锁", IT_CHOICE, FL_NEW, IC_SHUTTER_SPEED, &gx9_fel_mode, GX9_FEL_MODES, 3, 0,0,0,0, gx9_flash_ui_changed, 0, "短按 AF/AE LOCK 锁定 TTL 闪光功率，无预闪触发", 0},"""
     assert old_tools_blk in s
     wf_decls = (
         "extern int gx9_waveform_on;\n"
         "extern void gx9_natmenu_note_waveform_changed(void);\n"
         "static void gx9_waveform_ui_changed(item *it) { (void)it; gx9_natmenu_note_waveform_changed(); }\n"
+        "extern int gx9_single_preflash;\n"
+        "extern int gx9_fel_mode;\n"
+        "extern void gx9_natmenu_note_flash_cfg_changed(void);\n"
+        "static const char *const GX9_FEL_MODES[] = {\"关\", \"手动按键锁\", \"首张自动锁\"};\n"
+        "static void gx9_flash_ui_changed(item *it) { (void)it; gx9_natmenu_note_flash_cfg_changed(); }\n"
     )
     s = s.replace(old_tools_blk, wf_decls + new_tools_blk, 1)
     return s
@@ -550,9 +573,9 @@ void gx9_ext_reset_all(void)
     assert old_hud_chip in s
     s = s.replace(old_hud_chip, new_hud_chip, 1)
 
-    # 1.0.2C includes gx9_waveform.inc right after gx9_steady_1a.inc and wires HUD + IP hooks cleanly
+    # 1.0.2C includes gx9_waveform.inc and gx9_flash.inc right after gx9_steady_1a.inc and wires HUD + IP + Flash hooks cleanly
     old_st_inc = '#include "gx9_steady_1a.inc"'
-    new_st_inc = '#include "gx9_steady_1a.inc"\n#include "gx9_waveform.inc"'
+    new_st_inc = '#include "gx9_steady_1a.inc"\n#include "gx9_waveform.inc"\n#include "gx9_flash.inc"'
     assert old_st_inc in s
     s = s.replace(old_st_inc, new_st_inc, 1)
 
@@ -561,7 +584,13 @@ void gx9_ext_reset_all(void)
         "    int st1a_on = gx9_steady_1a_visible();\n"
         "    if (st1a_on) has_any = 1;\n"
         "    int wf_on = gx9_waveform_visible();\n"
-        "    if (wf_on) has_any = 1;"
+        "    if (wf_on) has_any = 1;\n"
+        "    int fel_vis = gx9_flash_fel_visible();\n"
+        "    uint32_t fel_h = fel_vis ? gx9_flash_fel_hash() : 0u;\n"
+        "    if (g_prev_fel_vis && (!fel_vis || fel_h != g_prev_fel_hash)) g_fel_clear_commits = 8u;\n"
+        "    g_prev_fel_vis = (uint8_t)(fel_vis != 0);\n"
+        "    g_prev_fel_hash = fel_h;\n"
+        "    if (fel_vis) has_any = 1;"
     )
     assert old_st_vis in s
     s = s.replace(old_st_vis, new_st_vis, 1)
@@ -581,13 +610,20 @@ void gx9_ext_reset_all(void)
     old_st_hash = "    if (st1a_on) h = h * 33u ^ gx9_steady_1a_hash();"
     new_st_hash = (
         "    if (st1a_on) h = h * 33u ^ gx9_steady_1a_hash();\n"
-        "    if (wf_on) h = h * 33u ^ gx9_waveform_hash();"
+        "    if (wf_on) h = h * 33u ^ gx9_waveform_hash();\n"
+        "    if (fel_vis) h = h * 33u ^ fel_h;"
     )
     assert old_st_hash in s
     s = s.replace(old_st_hash, new_st_hash, 1)
 
     old_hud_bbox = """    if (bx0 >= bx1 || by0 >= by1) { bx0 = 312u; bx1 = 552u; by0 = 46u; by1 = 74u; }"""
-    new_hud_bbox = """    if (wf_on) {
+    new_hud_bbox = """    if (fel_vis) {
+        if ((uint16_t)FEL_X < bx0) bx0 = (uint16_t)FEL_X;
+        if ((uint16_t)(FEL_X + FEL_W) > bx1) bx1 = (uint16_t)(FEL_X + FEL_W);
+        if ((uint16_t)FEL_Y < by0) by0 = (uint16_t)FEL_Y;
+        if ((uint16_t)(FEL_Y + FEL_H) > by1) by1 = (uint16_t)(FEL_Y + FEL_H);
+    }
+    if (wf_on) {
         if ((uint16_t)gx9_wf_x < bx0) bx0 = (uint16_t)gx9_wf_x;
         if ((uint16_t)(gx9_wf_x + WF_W) > bx1) bx1 = (uint16_t)(gx9_wf_x + WF_W);
         if ((uint16_t)gx9_wf_y < by0) by0 = (uint16_t)gx9_wf_y;
@@ -792,9 +828,14 @@ static uint32_t gx9_avio_fast_flip_hook(uint32_t *pkt)
     assert anchor_init in s
     s = s.replace(anchor_init, '#include "gx9_natmenu.inc"\n\n' + anchor_init, 1)
     old_wf_prep = "    g_float_open = 0u;"
-    new_wf_prep = "    gx9_natmenu_wifi_suspend();\n    g_float_open = 0u;"
+    new_wf_prep = "    gx9_natmenu_wifi_suspend();\n    gx9_flash_wifi_suspend();\n    g_float_open = 0u;"
     assert old_wf_prep in s
     s = s.replace(old_wf_prep, new_wf_prep, 1)
+
+    old_st1b_inst = "    gx9_steady_1b_install();"
+    new_st1b_inst = "    gx9_steady_1b_install();\n    gx9_flash_install_hooks();"
+    assert old_st1b_inst in s
+    s = s.replace(old_st1b_inst, new_st1b_inst, 1)
 
     # 5. Boot cleanly to Live View (no forced SC_HOME modal on boot) & init natmenu
     old_boot_open = """    /* Open NOVA Home screen immediately on boot and flip OSD! */
@@ -888,6 +929,7 @@ static uint32_t gx9_avio_fast_flip_hook(uint32_t *pkt)
     if (nm_handled || gx9_natmenu_is_open() || gx9_natmenu_owns_osd()) {
         if (gx9_natmenu_is_open()) {
             feat_tick(g_now_ms, 1);
+            (void)gx9_flash_poll(keys, 1);
             if ((g_tick_cnt % 15u) == 0u) {
                 if (gx9_mix_or_lmonod_active()) { gx9_rebuild_mix_lut_if_needed(); g_mix_ready = 1u; }
                 else { g_mix_ready = 0u; }
@@ -917,6 +959,7 @@ static uint32_t gx9_avio_fast_flip_hook(uint32_t *pkt)
     old_st_draw = "    if (st1a_on) gx9_steady_1a_render_to_hud(fb);"
     new_st_draw = (
         "    if (st1a_on) gx9_steady_1a_render_to_hud(fb);\n"
+        "    if (fel_vis) gx9_flash_fel_render_to_hud(fb);\n"
         "    gx9_waveform_latch_hud_slot(back_idx, wf_on);\n"
         "    if (wf_on) gx9_waveform_render_to_hud(fb);"
     )
@@ -976,10 +1019,36 @@ static uint32_t gx9_avio_fast_flip_hook(uint32_t *pkt)
     old_st_blend_y = "        int in_st1a_y = (gx9_steady_1a_visible() && y >= (uint32_t)ST1A_Y && y < (uint32_t)(ST1A_Y + ST1A_H));"
     new_st_blend_y = (
         "        int in_st1a_y = (gx9_steady_1a_visible() && y >= (uint32_t)ST1A_Y && y < (uint32_t)(ST1A_Y + ST1A_H));\n"
+        "        int in_fel_y = (gx9_flash_fel_visible() && y >= (uint32_t)FEL_Y && y < (uint32_t)(FEL_Y + FEL_H));\n"
         "        int in_wf_y = (wf_s_on && y >= wf_s_y && y < wf_s_y + (uint32_t)WF_H);"
     )
     assert old_st_blend_y in s
     s = s.replace(old_st_blend_y, new_st_blend_y, 1)
+
+    old_blend_box = "(in_st1a_y && x >= (uint32_t)ST1A_X && x < (uint32_t)(ST1A_X + ST1A_W))) {"
+    new_blend_box = (
+        "(in_st1a_y && x >= (uint32_t)ST1A_X && x < (uint32_t)(ST1A_X + ST1A_W)) ||\n"
+        "                (in_fel_y && x >= (uint32_t)FEL_X && x < (uint32_t)(FEL_X + FEL_W))) {"
+    )
+    assert old_blend_box in s
+    s = s.replace(old_blend_box, new_blend_box, 1)
+
+    old_st_clr = "                        g_steady_clear_commits--;\n                    }"
+    new_st_clr = (
+        "                        g_steady_clear_commits--;\n"
+        "                    }\n"
+        "                    if (g_fel_clear_commits > 0u && g_plain_stable_ticks >= 25u &&\n"
+        "                        desc[3] >= 0x10000000u && desc[3] < 0x1E000000u && (desc[3] & 3u) == 0u) {\n"
+        "                        uint32_t *db = (uint32_t *)(unsigned long)desc[3];\n"
+        "                        for (uint32_t y = (uint32_t)FEL_Y; y < (uint32_t)(FEL_Y + FEL_H); y++) {\n"
+        "                            memset(db + y * GX9_OSD_STRIDE + (uint32_t)FEL_X, 0, (uint32_t)FEL_W * 4u);\n"
+        "                        }\n"
+        "                        __asm__ volatile (\"dsb sy\" ::: \"memory\");\n"
+        "                        g_fel_clear_commits--;\n"
+        "                    }"
+    )
+    assert old_st_clr in s
+    s = s.replace(old_st_clr, new_st_clr, 1)
 
     old_p0p1 = "            uint32_t p0 = src[x], p1 = src[x + 1u];\n            if ((p0 | p1) == 0u) continue;"
     new_p0p1 = (
@@ -1010,6 +1079,11 @@ static uint32_t gx9_avio_fast_flip_hook(uint32_t *pkt)
         g_plain_stable_ticks = 0u;
         gx9_steady_1a_withdraw();
         gx9_waveform_withdraw();
+        if (g_prev_fel_vis) {
+            g_prev_fel_vis = 0u;
+            g_prev_fel_hash = 0u;
+            g_fel_clear_commits = 8u;
+        }
         if (g_hud_active_slot != 0u) {
             volatile nova_io_mbox_t *io_w = (volatile nova_io_mbox_t *)NOVA_IO_MBOX_PA;
             g_hud_active_slot = 0u;
@@ -1059,6 +1133,9 @@ static uint32_t gx9_avio_fast_flip_hook(uint32_t *pkt)
             update_closed_hud(1);
         }"""
     new_st_poll = old_st_poll + """
+        if (gx9_flash_poll(keys, is_open) && g_plain_stable_ticks >= 25u) {
+            update_closed_hud(1);
+        }
         if (gx9_waveform_poll(is_open) && g_plain_stable_ticks >= 25u) {
             update_closed_hud(1);
         }
@@ -1112,6 +1189,8 @@ def main() -> None:
         + "\n"
         + (ROOT / "nova/gx9_waveform.inc").read_text(encoding="utf-8")
         + "\n"
+        + (ROOT / "nova/gx9_flash.inc").read_text(encoding="utf-8")
+        + "\n"
         + pages_src
         + "\n"
         + plat_src
@@ -1136,7 +1215,7 @@ def main() -> None:
         "-mfloat-abi=soft",
         "-ffreestanding", "-nostdlib", "-fno-builtin", "-fno-stack-protector",
         "-fno-jump-tables", "-fno-unwind-tables", "-fno-asynchronous-unwind-tables",
-        "-w", "-DCUBE_HOST", "-DCN_HOST", "-DNOVA_NO_S9", "-DGX9_ND_TEST",
+        "-w", "-DCUBE_HOST", "-DCN_HOST", "-DNOVA_NO_S9", "-DGX9_ND_TEST", "-DGX9_FLASH_ENH",
         "-I", str(OBJ_OUT),
         "-I", str(ROOT / "nova"),
         "-I", str(ROOT / "nova/inc"),
@@ -1206,8 +1285,9 @@ def main() -> None:
         )
 
     ldr_bytes = out_ldr.read_bytes()
-    assert 0x00800000 + len(ldr_bytes) <= 0x0094F000, (
-        f"GX9LDR.BIN end {0x00800000 + len(ldr_bytes):#x} encroaches NM_GCACHE_BASE @ 0x00950000!"
+    assert "#define NM_GCACHE_BASE  ((nm_gcache_slot_t *)0x0AC00000u)" in inc_text
+    assert 0x00800000 + len(ldr_bytes) <= 0x009F0000, (
+        f"GX9LDR.BIN end {0x00800000 + len(ldr_bytes):#x} exceeds 0x00800000..0x009F0000 payload window!"
     )
     assert len(ldr_bytes) <= 0x200000, f"GX9LDR.BIN too large: {len(ldr_bytes)}"
     sha = hashlib.sha256(ldr_bytes).hexdigest()
