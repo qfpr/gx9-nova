@@ -521,6 +521,63 @@ def patch_plat_for_v106a(src: str) -> str:
     assert old_og_on in src and old_og_off in src
     src = src.replace(old_og_on, '"4:3 4K 30p 已开启（MP4 4K 30p 生效）"', 1)
     src = src.replace(old_og_off, '"4:3 4K 录像已关闭"', 1)
+
+    # 10. Fix AWB Lock purple-tint bug during video recording (real-HW USB verified):
+    #     During recording, Panasonic passes unity-passthrough [1024,1024,1024,1024] WB packets
+    #     (WB already applied upstream). Skip all-0x400 packets just like wb_scale3() does,
+    #     and write all 4 WB slots (+0x10, +0x2e, +0x44, +0x4c) on genuine Bayer WB packets!
+    old_awb = (
+        "            if (gx9_awb_lock) {\n"
+        "                uint16_t *wb_src = (uint16_t *)(image + 0x4cu);\n"
+        "                uint16_t *wb_dst = (uint16_t *)(image + 0x10u);\n"
+        "                if (!g_awb_latched) {\n"
+        "                    if (wb_src[0] >= 128u && wb_src[0] <= 8192u && wb_src[3] >= 128u && wb_src[3] <= 8192u) {\n"
+        "                        for (int k = 0; k < 4; k++) g_awb_wb[k] = wb_src[k];\n"
+        "                        g_awb_latched = 1u;\n"
+        "                    } else if (wb_dst[0] >= 128u && wb_dst[0] <= 8192u && wb_dst[3] >= 128u && wb_dst[3] <= 8192u) {\n"
+        "                        for (int k = 0; k < 4; k++) g_awb_wb[k] = wb_dst[k];\n"
+        "                        g_awb_latched = 1u;\n"
+        "                    }\n"
+        "                }\n"
+        "                if (g_awb_latched) {\n"
+        "                    for (int k = 0; k < 4; k++) {\n"
+        "                        wb_src[k] = g_awb_wb[k];\n"
+        "                        wb_dst[k] = g_awb_wb[k];\n"
+        "                    }\n"
+        "                }\n"
+        "            }"
+    )
+    new_awb = (
+        "            if (gx9_awb_lock) {\n"
+        "                uint16_t *wb_src = (uint16_t *)(image + 0x4cu);\n"
+        "                uint16_t *wb_10  = (uint16_t *)(image + 0x10u);\n"
+        "                uint16_t *wb_2e  = (uint16_t *)(image + 0x2eu);\n"
+        "                uint16_t *wb_44  = (uint16_t *)(image + 0x44u);\n"
+        "                int src_unity = (wb_src[0] == 0x400u && wb_src[1] == 0x400u &&\n"
+        "                                 wb_src[2] == 0x400u && wb_src[3] == 0x400u);\n"
+        "                int w2e_unity = (wb_2e[0]  == 0x400u && wb_2e[1]  == 0x400u &&\n"
+        "                                 wb_2e[2]  == 0x400u && wb_2e[3]  == 0x400u);\n"
+        "                int wb_valid  = (!src_unity && !w2e_unity &&\n"
+        "                                 wb_src[0] >= 128u && wb_src[0] <= 8192u &&\n"
+        "                                 wb_src[3] >= 128u && wb_src[3] <= 8192u);\n"
+        "                if (wb_valid) {\n"
+        "                    if (!g_awb_latched) {\n"
+        "                        for (int k = 0; k < 4; k++) g_awb_wb[k] = wb_src[k];\n"
+        "                        g_awb_latched = 1u;\n"
+        "                    }\n"
+        "                    if (g_awb_latched) {\n"
+        "                        for (int k = 0; k < 4; k++) {\n"
+        "                            wb_src[k] = g_awb_wb[k];\n"
+        "                            wb_10[k]  = g_awb_wb[k];\n"
+        "                            wb_2e[k]  = g_awb_wb[k];\n"
+        "                            wb_44[k]  = g_awb_wb[k];\n"
+        "                        }\n"
+        "                    }\n"
+        "                }\n"
+        "            }"
+    )
+    assert old_awb in src, "gx9_awb_lock block not found in plat_nat.c"
+    src = src.replace(old_awb, new_awb, 1)
     return src
 
 
