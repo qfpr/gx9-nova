@@ -224,7 +224,7 @@ def patch_pages_for_v106a(src: str) -> str:
     assert beol >= 0
     temp_item = (
         '\n {"机身温度显示", IT_TOGGLE, FL_NEW, IC_THERMOSTAT, &gx9_temp_hud, 0,0, 0,0,0,0, '
-        'gx9_temp_ui_cb, 0, "在右上角电池图标左侧实时显示机身内部温度", 0},'
+        'gx9_temp_ui_cb, 0, "在右上角电池图标下方实时显示机身内部温度", 0},'
     )
     src = src[:beol] + temp_item + src[beol:]
     return src
@@ -500,10 +500,11 @@ def patch_plat_for_v106a(src: str) -> str:
         "        if ((uint16_t)(TR_SU_Y + TR_SU_H) > by1) by1 = (uint16_t)(TR_SU_Y + TR_SU_H);\n"
         "    }\n"
         "    if (tr_on & 2) {\n"
+        "        uint16_t ty = (tr_on & 1) ? (uint16_t)TEMP_SU_Y2 : (uint16_t)TEMP_SU_Y1;\n"
         "        if ((uint16_t)TEMP_SU_X < bx0) bx0 = (uint16_t)TEMP_SU_X;\n"
         "        if ((uint16_t)(TEMP_SU_X + TEMP_SU_W) > bx1) bx1 = (uint16_t)(TEMP_SU_X + TEMP_SU_W);\n"
-        "        if ((uint16_t)TEMP_SU_Y < by0) by0 = (uint16_t)TEMP_SU_Y;\n"
-        "        if ((uint16_t)(TEMP_SU_Y + TEMP_SU_H) > by1) by1 = (uint16_t)(TEMP_SU_Y + TEMP_SU_H);\n"
+        "        if (ty < by0) by0 = ty;\n"
+        "        if ((uint16_t)(ty + TEMP_SU_H) > by1) by1 = (uint16_t)(ty + TEMP_SU_H);\n"
         "    }",
         1,
     )
@@ -512,7 +513,7 @@ def patch_plat_for_v106a(src: str) -> str:
     src = src.replace(
         tr_skip_anchor,
         tr_skip_anchor
-        + "\n            if (y >= (uint32_t)TEMP_SU_Y && y < (uint32_t)(TEMP_SU_Y + TEMP_SU_H) && x >= (uint32_t)TEMP_SU_X && x < (uint32_t)(TEMP_SU_X + TEMP_SU_W)) continue;",
+        + "\n            if (y >= (uint32_t)TEMP_SU_Y1 && y < (uint32_t)(TEMP_SU_Y2 + TEMP_SU_H) && x >= (uint32_t)TEMP_SU_X && x < (uint32_t)(TEMP_SU_X + TEMP_SU_W)) continue;",
         1,
     )
     # 9. Align Open Gate toast strings with renamed "4:3 4K 录像"
@@ -578,6 +579,109 @@ def patch_plat_for_v106a(src: str) -> str:
     )
     assert old_awb in src, "gx9_awb_lock block not found in plat_nat.c"
     src = src.replace(old_awb, new_awb, 1)
+
+    # 11. Optimization 2: NOVALUTS.BIN warm-RAM reuse across soft power-off / sleep (~40-60 ms saved)
+    #     0x04768000..0x047B7FFF (320 KiB) sits in program.bin tail padding (100% outside Core-3 DDR)
+    #     and survives dram_sleep intact. Store a 16-byte verified footer at +0x4FFF0 (0x147B7FF0):
+    #     on WFGD warm-resume (was_resuming != 0), verify magic + size + guard + "NLUT" + rec_size
+    #     + full FNV-1a before skipping the SD read; any mismatch falls back to gx9_reload_novaluts().
+    old_reload = (
+        "static int gx9_reload_novaluts(void)\n"
+        "{\n"
+        "    const uint8_t *ub = (const uint8_t *)(NOVALUTS_RAM_BASE | 0x10000000u);\n"
+        "    dcache_clean_inval_range(NOVALUTS_RAM_BASE, NOVALUTS_MAX_SIZE);\n"
+        "    int m = p_file_read(\"A:\\\\NOVALUTS.BIN\", (void *)ub, NOVALUTS_MAX_SIZE);\n"
+        "    if (m > 64 && (uint32_t)m <= NOVALUTS_MAX_SIZE &&\n"
+        "        *(const uint32_t *)(const void *)ub == 0x54554C4Eu) {\n"
+        "        dcache_inval_range(NOVALUTS_RAM_BASE, (uint32_t)m);\n"
+        "        g_luts_size = (uint32_t)m;\n"
+        "        g_luts_fnv  = gx9_fnv1a_bytes(ub, (uint32_t)m);\n"
+        "        return 1;\n"
+        "    }\n"
+        "    g_luts_size = 0u;\n"
+        "    g_luts_fnv  = 0u;\n"
+        "    return 0;\n"
+        "}\n"
+        "\n"
+        "static void preload_sd_packs(void)\n"
+        "{\n"
+        "    /* 1. Flush & discard any stale dirty cache lines on 0x0E... BEFORE SD DMA writes to 0x1E...,\n"
+        "     *    preventing dirty-line eviction from corrupting NOVAZH.BIN / NOVALUTS.BIN mid-read!\n"
+        "     * 2. Invalidate 0x0E... again after DMA completes so cached reads are 100% coherent. */\n"
+        "    /* 1.0.4A: Defer A:\\NOVAZH.BIN (1.48 MB) until Live View settles or first post-boot tr()/glyph use */\n"
+        "    g_zh_size = 0u;\n"
+        "    g_zh_state = 0;\n"
+        "    g_zh_loading = 0u;\n"
+        "    (void)gx9_reload_novaluts();\n"
+        "}"
+    )
+    new_reload = (
+        "#define NOVALUTS_META_OFF   (NOVALUTS_MAX_SIZE - 16u)\n"
+        "#define NOVALUTS_WARM_MAGIC 0x4E4C5743u /* \"NLWC\" */\n"
+        "typedef struct { uint32_t magic, size, fnv, guard; } gx9_nlut_warm_meta_t;\n"
+        "volatile uint32_t g_luts_warm_hit_cnt = 0u;\n"
+        "\n"
+        "static int gx9_reload_novaluts(void)\n"
+        "{\n"
+        "    const uint8_t *ub = (const uint8_t *)(NOVALUTS_RAM_BASE | 0x10000000u);\n"
+        "    volatile gx9_nlut_warm_meta_t *meta =\n"
+        "        (volatile gx9_nlut_warm_meta_t *)((NOVALUTS_RAM_BASE + NOVALUTS_META_OFF) | 0x10000000u);\n"
+        "    meta->magic = 0u;\n"
+        "    dcache_clean_inval_range(NOVALUTS_RAM_BASE, NOVALUTS_MAX_SIZE);\n"
+        "    int m = p_file_read(\"A:\\\\NOVALUTS.BIN\", (void *)ub, NOVALUTS_META_OFF);\n"
+        "    if (m > 64 && (uint32_t)m <= NOVALUTS_META_OFF &&\n"
+        "        *(const uint32_t *)(const void *)ub == 0x54554C4Eu) {\n"
+        "        dcache_inval_range(NOVALUTS_RAM_BASE, (uint32_t)m);\n"
+        "        g_luts_size = (uint32_t)m;\n"
+        "        g_luts_fnv  = gx9_fnv1a_bytes(ub, (uint32_t)m);\n"
+        "        meta->size  = g_luts_size;\n"
+        "        meta->fnv   = g_luts_fnv;\n"
+        "        meta->guard = NOVALUTS_WARM_MAGIC ^ g_luts_size ^ g_luts_fnv;\n"
+        "        __asm__ volatile (\"dsb sy\" ::: \"memory\");\n"
+        "        meta->magic = NOVALUTS_WARM_MAGIC;\n"
+        "        __asm__ volatile (\"dsb sy\" ::: \"memory\");\n"
+        "        return 1;\n"
+        "    }\n"
+        "    g_luts_size = 0u;\n"
+        "    g_luts_fnv  = 0u;\n"
+        "    return 0;\n"
+        "}\n"
+        "\n"
+        "int gx9_try_reuse_novaluts(void)\n"
+        "{\n"
+        "    const uint8_t *ub = (const uint8_t *)(NOVALUTS_RAM_BASE | 0x10000000u);\n"
+        "    volatile const gx9_nlut_warm_meta_t *meta =\n"
+        "        (volatile const gx9_nlut_warm_meta_t *)((NOVALUTS_RAM_BASE + NOVALUTS_META_OFF) | 0x10000000u);\n"
+        "    uint32_t mg = meta->magic, sz = meta->size, fnv = meta->fnv, gd = meta->guard;\n"
+        "    if (mg != NOVALUTS_WARM_MAGIC || sz <= 64u || sz > NOVALUTS_META_OFF || gd != (mg ^ sz ^ fnv)) {\n"
+        "        return 0;\n"
+        "    }\n"
+        "    if (*(const uint32_t *)(const void *)ub != 0x54554C4Eu) return 0;\n"
+        "    uint32_t cnt = (uint32_t)ub[4] | ((uint32_t)ub[5] << 8);\n"
+        "    uint32_t rec = (uint32_t)ub[6] | ((uint32_t)ub[7] << 8);\n"
+        "    if (rec != 2212u || cnt == 0u || (8u + cnt * 2212u) != sz) return 0;\n"
+        "    if (gx9_fnv1a_bytes(ub, sz) != fnv) return 0;\n"
+        "    dcache_inval_range(NOVALUTS_RAM_BASE, sz);\n"
+        "    g_luts_size = sz;\n"
+        "    g_luts_fnv  = fnv;\n"
+        "    g_luts_warm_hit_cnt++;\n"
+        "    return 1;\n"
+        "}\n"
+        "\n"
+        "static void preload_sd_packs(int was_resuming)\n"
+        "{\n"
+        "    /* 1.0.4A: Defer A:\\NOVAZH.BIN (1.48 MB) until Live View settles or first post-boot tr()/glyph use */\n"
+        "    g_zh_size = 0u;\n"
+        "    g_zh_state = 0;\n"
+        "    g_zh_loading = 0u;\n"
+        "    if (was_resuming && gx9_try_reuse_novaluts()) return;\n"
+        "    (void)gx9_reload_novaluts();\n"
+        "}"
+    )
+    assert old_reload in src, "gx9_reload_novaluts / preload_sd_packs block not found in plat_nat.c"
+    src = src.replace(old_reload, new_reload, 1)
+    assert "    preload_sd_packs();\n" in src
+    src = src.replace("    preload_sd_packs();\n", "    preload_sd_packs(was_resuming);\n", 1)
     return src
 
 
@@ -595,7 +699,7 @@ def patch_waveform_for_v106a(src: str) -> str:
     src = src.replace(
         rect_anchor,
         "    TR_SU_X = 696, TR_SU_Y = 38, TR_SU_W = 160, TR_SU_H = 28,\n"
-        "    TEMP_SU_X = 684, TEMP_SU_Y = 8, TEMP_SU_W = 84, TEMP_SU_H = 30,",
+        "    TEMP_SU_X = 772, TEMP_SU_Y1 = 38, TEMP_SU_Y2 = 66, TEMP_SU_W = 84, TEMP_SU_H = 30,",
         1,
     )
     # 1b. Real-HW USB probe during active movie recording verified that gs[0x531] (0x07FD41D1)
@@ -630,14 +734,16 @@ def patch_waveform_for_v106a(src: str) -> str:
     )
     assert old_sync in src
     new_sync = (
+        "    int temp_su_y = (tr_on & 1) ? TEMP_SU_Y2 : TEMP_SU_Y1;\n"
+        "    int temp_evf_y = (tr_on & 1) ? 86 : 56;\n"
         "    if (!(tr_on & 1)) gx9_rect_su_sync(osd_pa, desc, 0, 0, g_tr_su, TR_SAVE_UNDER_PA, TR_SU_X, TR_SU_Y, TR_SU_W, TR_SU_H, 952, 56);\n"
-        "    if (!(tr_on & 2)) gx9_rect_su_sync(osd_pa, desc, 0, 0, g_temp_su, TEMP_SAVE_UNDER_PA, TEMP_SU_X, TEMP_SU_Y, TEMP_SU_W, TEMP_SU_H, 1013, 12);\n"
+        "    if (!(tr_on & 2)) gx9_rect_su_sync(osd_pa, desc, 0, 0, g_temp_su, TEMP_SAVE_UNDER_PA, TEMP_SU_X, temp_su_y, TEMP_SU_W, TEMP_SU_H, 1028, temp_evf_y);\n"
         "    /* Phase 2: Capture clean stock OSD & stamp active layer(s) SECOND */\n"
         "    if (wf_on)        gx9_waveform_sync_plane6_desc(osd_pa, desc, hud_cached, wf_on, wx, wy);\n"
         "    if (fl_on)        gx9_float_sync_plane6_desc(osd_pa, desc, hud_cached, fl_on);\n"
         "    if (tl_on)        gx9_tl_su_sync(osd_pa, desc, hud_cached, tl_on, 1);\n"
         "    if (tr_on & 1)    gx9_rect_su_sync(osd_pa, desc, hud_cached, 1, g_tr_su, TR_SAVE_UNDER_PA, TR_SU_X, TR_SU_Y, TR_SU_W, TR_SU_H, 952, 56);\n"
-        "    if (tr_on & 2)    gx9_rect_su_sync(osd_pa, desc, hud_cached, 1, g_temp_su, TEMP_SAVE_UNDER_PA, TEMP_SU_X, TEMP_SU_Y, TEMP_SU_W, TEMP_SU_H, 1013, 12);"
+        "    if (tr_on & 2)    gx9_rect_su_sync(osd_pa, desc, hud_cached, 1, g_temp_su, TEMP_SAVE_UNDER_PA, TEMP_SU_X, temp_su_y, TEMP_SU_W, TEMP_SU_H, 1028, temp_evf_y);"
     )
     src = src.replace(old_sync, new_sync, 1)
     return src
@@ -686,7 +792,8 @@ def patch_hud_badges_for_v106a(src: str) -> str:
         "        }\n"
         "        u32 tcol = (tc >= 58) ? HUD_COL_RED :\n"
         "                   (tc >= 48) ? HUD_COL_AMBER : HUD_COL_WHITE;\n"
-        "        hud_draw_outlined_text(fb_rgba, TEMP_SU_X, TEMP_SU_Y + 2, TEMP_SU_W, 26,\n"
+        "        int temp_y = (batt_on != 0) ? TEMP_SU_Y2 : TEMP_SU_Y1;\n"
+        "        hud_draw_outlined_text(fb_rgba, TEMP_SU_X, temp_y + 2, TEMP_SU_W, 26,\n"
         "                               &F_MDB, TEMP_SU_W - 6, 20, tbuf, tcol, TEMP_SU_W - 8, 1);\n"
         "        tr_on |= 2;\n"
         "    }"
@@ -709,7 +816,7 @@ def patch_cn_hooks_for_v106a(cnh_src: str, all_sources: list[tuple[str, str]]) -
         "变形镜头还原": "Anamorphic desqueeze",
         "实时拉伸变形镜头预览画面，不影响录制分辨率": "Live hardware anamorphic desqueeze preview; recording resolution untouched",
         "机身温度显示": "Body temperature",
-        "在右上角电池图标左侧实时显示机身内部温度": "Show live camera body temperature beside the top-right battery icon",
+        "在右上角电池图标下方实时显示机身内部温度": "Show live camera body temperature below the top-right battery icon",
         # 1.0.5A Snap Focus (previously missing English!)
         "快拍对焦": "Snap focus",
         "超焦距": "Hyperfocal",
@@ -835,6 +942,31 @@ def main() -> None:
         r'"Open Gate 4:3 30p \xe5\xb7\xb2\xe5\xbc\x80\xe5\x90\xaf\xef\xbc\x88MP4 4K 30p \xe7\x94\x9f\xe6\x95\x88\xef\xbc\x89"',
         '"4:3 4K 30p 已开启（MP4 4K 30p 生效）"',
     ).replace('"Open gate off"', '"4:3 4K Video off"')
+    # Optimization 3: Replace 16 blind p_fopen("a:\LUT01..16.GX3") calls with 1 root fs_find("\\*.*") bitmask
+    old_gx3_loop = (
+        "    static char path[] = \"a:\\\\LUT00.GX3\"; static u8 hd2[16];\n"
+        "    for (int i = 1; i <= 16 && n_luts < MAXLUT; i++) {\n"
+        "        path[6] = (char)('0' + i / 10); path[7] = (char)('0' + i % 10);\n"
+        "        if (p_fopen(path)) continue;"
+    )
+    new_gx3_loop = (
+        "    extern u32 gx9_gx3_present_mask(void);\n"
+        "    u32 gx3_mask = gx9_gx3_present_mask();\n"
+        "    static char path[] = \"a:\\\\LUT00.GX3\"; static u8 hd2[16];\n"
+        "    for (int i = 1; i <= 16 && n_luts < MAXLUT; i++) {\n"
+        "        if (!(gx3_mask & (1u << (i - 1)))) continue;\n"
+        "        path[6] = (char)('0' + i / 10); path[7] = (char)('0' + i % 10);\n"
+        "        if (p_fopen(path)) continue;"
+    )
+    assert old_gx3_loop in feat_src, "GX3 scan loop not found in feat_nat.c"
+    feat_src = feat_src.replace(old_gx3_loop, new_gx3_loop, 1)
+    # Optimization 4: Defer background .cube pre-caching until tick 25 (~200 ms after nova_init,
+    # i.e. now >= 1250u) so ticks 1..10 never stall 1-2s parsing A:\LUTS\*.cube before the initial
+    # [LUT] + temperature HUD renders at tick 10 (~80 ms)!
+    old_cube_step = "      (void)key_t; if (!open) { u32 t0 = p_ticks(); cube_cache_step(); step_max(3, t0); } }"
+    new_cube_step = "      (void)key_t; if (!open && now >= 1250u) { u32 t0 = p_ticks(); cube_cache_step(); step_max(3, t0); } }"
+    assert old_cube_step in feat_src, "cube_cache_step gate not found in feat_nat.c"
+    feat_src = feat_src.replace(old_cube_step, new_cube_step, 1)
     ui_stubs_src = b104.make_ui_stubs_source()
 
     (OBJ_OUT / "gx9_natmenu.inc").write_text(natmenu_src, encoding="utf-8")
@@ -894,7 +1026,48 @@ def main() -> None:
     i18n_c.write_text(b104.make_i18n_renamed_nat_source(), encoding="utf-8")
     lut3d_c.write_text(b104.make_lut3d_nat_source(), encoding="utf-8")
     lutc_c.write_text(b104.make_lutc_nat_source(), encoding="utf-8")
-    cube_c.write_text(b104.make_cube_nat_source(), encoding="utf-8")
+    cube_src = b104.make_cube_nat_source()
+    gx3_mask_helper = """
+/* 1.0.6A Opt 3: Single-pass root directory scan for a:\\LUT01.GX3..LUT16.GX3.
+ * Eliminates 16 blind FAT opens on boot while preserving exact LUT slot ordering. */
+u32 gx3_cb_mask;
+int gx3_cb_hits;
+int gx3_find_cb(const u8 *e, u32 *ctx)
+{
+    (void)ctx;
+    gx3_cb_hits++;
+    u32 attr = (u32)e[0x58] | ((u32)e[0x59] << 8);
+    if (attr & 0x18u) return 1;
+    if ((e[0] | 0x20u) == 'l' && (e[1] | 0x20u) == 'u' && (e[2] | 0x20u) == 't' &&
+        e[3] >= '0' && e[3] <= '1' && e[4] >= '0' && e[4] <= '9' &&
+        e[5] == '.' &&
+        (e[6] | 0x20u) == 'g' && (e[7] | 0x20u) == 'x' && e[8] == '3' && e[9] == 0u) {
+        int no = (int)(e[3] - '0') * 10 + (int)(e[4] - '0');
+        if (no >= 1 && no <= 16) gx3_cb_mask |= (1u << (no - 1));
+    }
+    return 1;
+}
+u32 gx9_gx3_present_mask(void)
+{
+    void *vol = 0;
+    if (fs_get_volume(0, &vol) != 0 || !vol) return 0xFFFFu;
+    int h = 0, h2 = 0, found = 0;
+    gx3_cb_mask = 0u;
+    gx3_cb_hits = 0;
+    fs_find_spec s;
+    s.path = "\\\\*.*";
+    s.flags = 3;
+    s.max = 0;
+    s.zero = 0;
+    s.cb = (void *)gx3_find_cb;
+    s.user = 0;
+    int rc = fs_find(vol, &s, &h, 0, &found, 0, &h2);
+    fs_find_close(h, h2);
+    if (rc != 0 && gx3_cb_hits == 0) return 0xFFFFu;
+    return gx3_cb_mask;
+}
+"""
+    cube_c.write_text(cube_src + gx3_mask_helper, encoding="utf-8")
     gfx_c.write_text(b104.make_gfx_nat_source(), encoding="utf-8")
     feat_c.write_text(feat_src, encoding="utf-8")
     pages_c.write_text(pages_src, encoding="utf-8")
@@ -926,17 +1099,146 @@ def main() -> None:
         "-I", str(b104.NOVA_DEV / "src"),
     ]
 
-    # Build standalone Wi-Fi / Core-3 Guard @ 0x04761000
+    # Build standalone Wi-Fi / Core-3 Guard v1.0.8 @ 0x04761000 (isolated in OBJ_OUT so 1.0.4A/1.0.5A stay untouched)
+    # Optimization 1: Fast warm-resume (16 ticks = ~250 ms) on pure soft power-off / top_st==7 sleep,
+    # while keeping full 96-tick (1.50 s) + Core-3 settle whenever ANY Wi-Fi / Core-3 / BT Wakeup flag occurred.
+    wfgd_h_src = (ROOT / "nova/inc/wifi_guard_shared.h").read_text(encoding="utf-8")
+    assert "#define WFGD_VERSION         0x00010007u" in wfgd_h_src
+    wfgd_h_src = wfgd_h_src.replace(
+        "#define WFGD_VERSION         0x00010007u",
+        "#define WFGD_VERSION         0x00010008u",
+        1,
+    )
+    (OBJ_OUT / "wifi_guard_shared.h").write_text(wfgd_h_src, encoding="utf-8")
+
+    wfgd_c_src = (ROOT / "nova/stub/wifi_guard.c").read_text(encoding="utf-8")
+    wfgd_helper = (
+        "#define WFGD_WF_WIFI_MASK (WFGD_WF_NET_STATE | WFGD_WF_AP_LATCH | "
+        "WFGD_WF_NETMW_SESS | WFGD_WF_PB5_DRV_RUN | WFGD_WF_PB5_TEARDOWN)\n"
+        "static uint32_t wfgd_is_wifi_busy(uint32_t wf)\n"
+        "{\n"
+        "    if ((wf & WFGD_WF_WIFI_MASK) != 0u) return 1u;\n"
+        "    if ((wf & WFGD_WF_TOP_STATE) != 0u && GX9_TOP_STATE != 7u) return 1u;\n"
+        "    return 0u;\n"
+        "}\n\n"
+    )
+    assert "static void wfgd_enter_suspend(uint32_t from_core3)\n" in wfgd_c_src
+    wfgd_c_src = wfgd_c_src.replace(
+        "static void wfgd_enter_suspend(uint32_t from_core3)\n",
+        wfgd_helper + "static void wfgd_enter_suspend(uint32_t from_core3)\n",
+        1,
+    )
+    old_reenter = (
+        "    if (g_wfgd.suspended) {\n"
+        "        if (from_core3) {\n"
+        "            g_wfgd.seen_busy = 1u;\n"
+        "            g_wfgd.c3_wait_ticks = 0u;\n"
+        "            g_wfgd.idle_ticks = 0u;\n"
+        "        }"
+    )
+    new_reenter = (
+        "    if (g_wfgd.suspended) {\n"
+        "        if (from_core3) {\n"
+        "            g_wfgd.seen_busy |= 3u;\n"
+        "            g_wfgd.c3_wait_ticks = 0u;\n"
+        "            g_wfgd.idle_ticks = 0u;\n"
+        "        }"
+    )
+    assert old_reenter in wfgd_c_src
+    wfgd_c_src = wfgd_c_src.replace(old_reenter, new_reenter, 1)
+
+    old_init_busy = "    g_wfgd.seen_busy     = (from_core3 || (wf != 0u)) ? 1u : 0u;\n"
+    new_init_busy = (
+        "    g_wfgd.seen_busy     = (from_core3 || wfgd_is_wifi_busy(wf)) ? 3u : ((wf != 0u) ? 1u : 0u);\n"
+    )
+    assert old_init_busy in wfgd_c_src
+    wfgd_c_src = wfgd_c_src.replace(old_init_busy, new_init_busy, 1)
+
+    old_drv_net = (
+        "uint32_t wfgd_drv_open_hook(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3)\n"
+        "{\n"
+        "    wfgd_enter_suspend(0u);\n"
+        "    return ORIG_DRV_OPEN_FN(a0, a1, a2, a3);\n"
+        "}\n"
+        "\n"
+        "uint32_t wfgd_net_init_hook(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3)\n"
+        "{\n"
+        "    wfgd_enter_suspend(0u);\n"
+        "    return ORIG_NET_INIT_FN(a0, a1, a2, a3);\n"
+        "}"
+    )
+    new_drv_net = (
+        "uint32_t wfgd_drv_open_hook(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3)\n"
+        "{\n"
+        "    wfgd_enter_suspend(1u);\n"
+        "    return ORIG_DRV_OPEN_FN(a0, a1, a2, a3);\n"
+        "}\n"
+        "\n"
+        "uint32_t wfgd_net_init_hook(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3)\n"
+        "{\n"
+        "    wfgd_enter_suspend(1u);\n"
+        "    return ORIG_NET_INIT_FN(a0, a1, a2, a3);\n"
+        "}"
+    )
+    assert old_drv_net in wfgd_c_src
+    wfgd_c_src = wfgd_c_src.replace(old_drv_net, new_drv_net, 1)
+
+    old_wf_busy = (
+        "    if (wf != 0u) {\n"
+        "        g_wfgd.seen_busy = 1u;\n"
+        "        g_wfgd.c3_wait_ticks = 0u;\n"
+        "        g_wfgd.idle_ticks = 0u;\n"
+        "        return;\n"
+        "    }"
+    )
+    new_wf_busy = (
+        "    if (wf != 0u) {\n"
+        "        g_wfgd.seen_busy |= wfgd_is_wifi_busy(wf) ? 3u : 1u;\n"
+        "        g_wfgd.c3_wait_ticks = 0u;\n"
+        "        g_wfgd.idle_ticks = 0u;\n"
+        "        return;\n"
+        "    }"
+    )
+    assert old_wf_busy in wfgd_c_src
+    wfgd_c_src = wfgd_c_src.replace(old_wf_busy, new_wf_busy, 1)
+
+    old_c3_busy = "    if (!c3_ok) {\n        g_wfgd.seen_busy = 1u;\n"
+    new_c3_busy = "    if (!c3_ok) {\n        g_wfgd.seen_busy |= 3u;\n"
+    assert old_c3_busy in wfgd_c_src
+    wfgd_c_src = wfgd_c_src.replace(old_c3_busy, new_c3_busy, 1)
+
+    old_idle_gate = (
+        "    if (g_wfgd.idle_ticks < 96u) {\n"
+        "        g_wfgd.idle_ticks++;\n"
+        "    }\n"
+        "    if (g_wfgd.idle_ticks < 96u) {\n"
+        "        return;\n"
+        "    }"
+    )
+    new_idle_gate = (
+        "    uint32_t need_idle = (g_wfgd.seen_busy == 1u) ? 16u : 96u;\n"
+        "    if (g_wfgd.idle_ticks < need_idle) {\n"
+        "        g_wfgd.idle_ticks++;\n"
+        "    }\n"
+        "    if (g_wfgd.idle_ticks < need_idle) {\n"
+        "        return;\n"
+        "    }"
+    )
+    assert old_idle_gate in wfgd_c_src
+    wfgd_c_src = wfgd_c_src.replace(old_idle_gate, new_idle_gate, 1)
+
+    wfgd_c_path = OBJ_OUT / "wifi_guard.c"
+    wfgd_c_path.write_text(wfgd_c_src, encoding="utf-8")
     wfgd_o = OBJ_OUT / "wifi_guard.o"
     wfgd_bin = OBJ_OUT / "wifi_guard.bin"
-    b104.compile_soft_checked(cflags, ROOT / "nova/stub/wifi_guard.c", wfgd_o, ["-Oz"])
+    b104.compile_soft_checked(cflags, wfgd_c_path, wfgd_o, ["-Oz"])
     subprocess.run(
         [sys.executable, str(ROOT / "nova/link_flat.py"), "0x04761000", str(wfgd_bin), str(wfgd_o)],
         stdout=subprocess.DEVNULL,
         check=True,
     )
     wfgd_bytes = wfgd_bin.read_bytes()
-    assert 64 <= len(wfgd_bytes) <= 3584
+    assert 64 <= len(wfgd_bytes) <= 4064, f"wifi_guard.bin too large: {len(wfgd_bytes)} > 4064 (WFGD_END_LIMIT)"
     wfgd_rows = [",".join(f"0x{x:02x}u" for x in wfgd_bytes[i:i + 16]) for i in range(0, len(wfgd_bytes), 16)]
     (OBJ_OUT / "wifi_guard_blob.h").write_text(
         f"/* Auto-generated from wifi_guard.bin ({len(wfgd_bytes)} bytes @ 0x04761000) */\n"

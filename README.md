@@ -20,7 +20,7 @@
 - **HUD Persistence During Video Recording + Instant `100 ms` Settle + `100%` Bilingual i18n**:
   - Real-hardware USB telemetry identified `postboot1` movie-recording flag `gs[0x531] == 1` (`0x07FD41D1`) as the cause of HUD badges vanishing during recording; LUT badge, body temperature, battery %, and waveform now stay visible throughout recording (while still hiding cleanly on Clean `DISP.`, Menus, and Playback).
   - Reduced HUD settle delay from `250 ms` to `100 ms` with immediate redraw on boot/menu exit, and completed **278/278** English translations with a build-time `[i18n Safety Gate]`.
-- **Upgrading from `v1.0.2D / v1.0.3A / v1.0.4A / v1.0.5A`**: Overwrite **`GX9LDR.BIN`** (`859,184` bytes, `sha256: 0392e82fb25044b61cb7d2738693bd7f24881ed26dd2147d1df3ba4b35e6a092`, incl. AWB-Lock recording purple-tint fix) on your SD card root (keep `NOVAZH.BIN` and `NOVALUTS.BIN`), **remove the battery for 5–10 seconds while `OFF`**, and verify **`Ver.1.0.6A`** under `MENU → ✨ → Operation & System → Version & Body Info`.
+- **Upgrading from `v1.0.2D / v1.0.3A / v1.0.4A / v1.0.5A`**: Overwrite **`GX9LDR.BIN`** (`860,024` bytes, `sha256: b78a4135240d3b509fc1da1896e1453f8101f1bf65662f19a67c905bccfd4c3e`, incl. AWB-Lock recording purple-tint fix, `WFGD v1.0.8` fast warm-boot + LUT speedup, and burst-safe temperature HUD below battery) on your SD card root (keep `NOVAZH.BIN` and `NOVALUTS.BIN`), **remove the battery for 5–10 seconds while `OFF`**, and verify **`Ver.1.0.6A`** under `MENU → ✨ → Operation & System → Version & Body Info`.
 
 <details>
 <summary><strong><code>v1.0.5A</code> (2027-01-01 · Ricoh GR-Style Snap Focus, Smart <code>[PEAK]</code> Anti-Overlap, Cold-Boot Speedups, 60fps Floating Card & Bitrate Pipeline Edition)</strong></summary>
