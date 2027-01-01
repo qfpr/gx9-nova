@@ -4,7 +4,27 @@
 
 ## What's New / Changelog (Newest First)
 
-### `v1.0.5A` (2027-01-01 · Latest · Ricoh GR-Style Snap Focus, Smart `[PEAK]` Anti-Overlap, Cold-Boot Speedups, 60fps Floating Card & Bitrate Pipeline Edition)
+> ### ⚠️ Important Correction & Sincere Apology: Retiring the "Open Gate" Name
+> We owe all GX9 NOVA users a **sincere apology**: in earlier versions and documentation, we followed an informal community label and referred to the `3328×2496` (4:3 30p) video mode as **"Open Gate"**. That naming was **inaccurate and misleading** — modern cameras use "Open Gate" to mean a `1.00×` full-sensor uncropped readout.
+>
+> Auditing GX9's IMX272 sensor readout table inside `program.bin` (`0x047FF53C..0x047FF5DC`) confirms that `5184×3888` (`1.00×`) 24p/30p video is physically impossible on GX9 hardware (full-sensor readout caps at ~`9–10 fps`, Venus ISP 30fps front-end caps at `≤ 9.59 MP/frame`, and Gaia H.264 Level 5.1 caps at ~`8.3 MP/frame`). What `3328×2496` actually unlocks is Panasonic's native **Mode-4 4:3 1:1 center-crop video pipeline (`~1.56×` horizontal crop vs full sensor, while delivering `+15.6%` more vertical FOV than stock 16:9 4K)**. Starting in **`v1.0.6A`**, we have retired "Open Gate" everywhere and renamed it honestly to **`4:3 4K Video`** (`4:3 4K 录像`). We sincerely apologize for the confusion caused earlier.
+
+### `v1.0.6A` (2027-01-01 · Latest · Hardware 60fps Anamorphic Desqueeze, True 4:3 4K Preview Fix, Live Body Temp HUD & Recording HUD Persistence)
+- **Download**: **[GitHub Release `v1.0.6A`](https://github.com/qfpr/gx9-nova/releases/tag/v1.0.6A)** · **Changelog (`v1.0.6A`)**: **[docs/zh/CHANGELOG_v1.0.6A.md](docs/zh/CHANGELOG_v1.0.6A.md)** · **Snap Focus Guide**: **[docs/SNAP_FOCUS_GUIDE.md](docs/SNAP_FOCUS_GUIDE.md)** | **[简体中文手册](docs/zh/SNAP_FOCUS_GUIDE.md)**
+- **New Feature (#29 GX9 Exclusive) — Real-Time 60fps Hardware Anamorphic Desqueeze (`MENU → ✨ → Video & Bitrate → Anamorphic desqueeze`: `OFF / 1.33x / 1.5x / 1.6x / 1.8x / 2.0x`)**:
+  - Hooks all 4 callers of `aspect_to_WH_ext` (`0x040300AE`) via `WFGD v1.0.7`-registered `gx9_hook_bl()` + conditional bypass at `0x040A6E6E`, computing exact integer fractions + GCD (`0` VFP/NEON) for 60fps hardware desqueeze with zero CPU cost and untouched recording resolution; automatically bypassed in Playback `[▶]` and persisted in `A:\GX9NM.CFG`.
+- **True 4:3 Recording Preview Fix & Honest Renaming (`4:3 4K Video`)**:
+  - Fixes the stock 16:9 stretch bug when pressing Record in **`4:3 4K Video`** (`3328×2496` 30p), keeping true 4:3 preview (or desqueezed widescreen when combined with Anamorphic Desqueeze) while preserving 16:9 still-photo Live View.
+- **New Feature (#30 GX9 Exclusive) — Live Body Temperature HUD & Larger Top-Right Fonts (`MENU → ✨ → Viewfinder & Display → Body temperature`)**:
+  - Reads the hardware-calibrated internal NTC sensor (`0x03EA9222`) into an independent High-DDR Save-Under slot (`0x1B7A4000`) left of the top-right battery icon in **`20 px` bold (`F_MDB`, matching stock `AFS`)** with native anti-aliased `°` (amber `≥ 48°C`, red `≥ 58°C`); upgrades battery percentage/voltage beneath the battery icon from `13 px` to **`16 px` (`F_SM`)**.
+- **HUD Persistence During Video Recording + Instant `100 ms` Settle + `100%` Bilingual i18n**:
+  - Real-hardware USB telemetry identified `postboot1` movie-recording flag `gs[0x531] == 1` (`0x07FD41D1`) as the cause of HUD badges vanishing during recording; LUT badge, body temperature, battery %, and waveform now stay visible throughout recording (while still hiding cleanly on Clean `DISP.`, Menus, and Playback).
+  - Reduced HUD settle delay from `250 ms` to `100 ms` with immediate redraw on boot/menu exit, and completed **278/278** English translations with a build-time `[i18n Safety Gate]`.
+- **Upgrading from `v1.0.2D / v1.0.3A / v1.0.4A / v1.0.5A`**: Overwrite **`GX9LDR.BIN`** (`859,112` bytes, `sha256: dd459ed23e191fe3d36cde1c3f8e882415892e2f0425fe73e86711d31f396e10`) on your SD card root (keep `NOVAZH.BIN` and `NOVALUTS.BIN`), **remove the battery for 5–10 seconds while `OFF`**, and verify **`Ver.1.0.6A`** under `MENU → ✨ → Operation & System → Version & Body Info`.
+
+<details>
+<summary><strong><code>v1.0.5A</code> (2027-01-01 · Ricoh GR-Style Snap Focus, Smart <code>[PEAK]</code> Anti-Overlap, Cold-Boot Speedups, 60fps Floating Card & Bitrate Pipeline Edition)</strong></summary>
+
 - **Download**: **[GitHub Release `v1.0.5A`](https://github.com/qfpr/gx9-nova/releases/tag/v1.0.5A)** · **Snap Focus Deep-Dive Guide**: **[docs/SNAP_FOCUS_GUIDE.md](docs/SNAP_FOCUS_GUIDE.md)** | **[简体中文手册](docs/zh/SNAP_FOCUS_GUIDE.md)** · **Full Changelog (`v1.0.2D → v1.0.5A`)**: **[docs/zh/CHANGELOG_v1.0.5A.md](docs/zh/CHANGELOG_v1.0.5A.md)**
 - **New Feature (#28 GX9 Exclusive) — Ricoh GR-Style Snap Focus (`MENU → ✨ → Exposure & Shutter → Snap Focus`: `OFF / Hyperfocal / 1.0m / 1.5m / 2.0m / 2.5m / 5.0m / Infinity`)**:
   - **Zero-New-Hook Virtual `MF` Release**: Overrides the focus-lever ADC channel (`buf+0x2A`) to factory EEPROM `MF_cal` (`0x03F191B8 = 0x0200`) inside the existing key hook so shutter release fires with **zero autofocus hunting or lag**, staying rock-solid in `MF` across Playback `[▶]` and menu transitions.
@@ -18,6 +38,7 @@
   - **Authentic Stock-Style Live-View OSD Badges & 5-Point FEL Accuracy Fixes**: Replaces dark capsule pills with native `[LUT]`, `[Film]`, `[FEL]`, `[SNAP]`, `[NDx]` plates + `1px` black-outlined text; FEL now tracks live `Av`, `Sv`, Flash Comp, and Auto-ISO boost (`0x05F7DCD4`) with full 2-preflash calibration on `FEL --` and red clip warning.
   - **4K `125M` & MP4 FHD `42M/50M` Runtime Video Bitrate Pipeline + Venus 3D LUT Rescue**: 5 runtime `gx9_hook_bl()` encoder hooks (zero ROM table writes), MP4 FHD `42M/50M` across `60p/50p/30p/25p/24p`, universal built-in/hotshoe TTL Fast Shutter (`OFF / Safe 1-Preflash / Smart Fast`), Venus 3D LUT SRAM deadlock fix, and authentic 32-bit shutter count (`0x03EBF004`).
 - **Upgrading from `v1.0.2D / v1.0.3A / v1.0.4A`**: Overwrite **`GX9LDR.BIN`** (`855,328` bytes, `sha256: f66cdc32d78e921e48cad3ec1563fce2fd51475446d999f84376e6b351e03d90`) on your SD card root (keep `NOVAZH.BIN` and `NOVALUTS.BIN`), **remove the battery for 5–10 seconds while `OFF`** to clear previous DRAM self-refresh memory, and verify **`Ver.1.0.5A`** under `MENU → ✨ → Operation & System → Version & Body Info`.
+</details>
 
 <details>
 <summary><strong><code>v1.0.2D</code> (2026-12-30 · Native Stock-Menu Fusion + Flash Enhancement Suite & Zero-Reload Playback Edition)</strong></summary>
@@ -111,7 +132,7 @@
 
 - Clean-room port of NOVA to **Panasonic LUMIX DC-GX9 / DC-GX7 Mark III (Firmware V1.5)** running **100% in volatile RAM** (zero NAND modification, zero brick risk, persists across normal `OFF`/`ON` via DRAM self-refresh with 0% extra standby drain).
 - **87 built-in 9×9×9 hardware 3D Film LUTs**, SD-card `.cube` Real-Time LUT compiler (`SD:/LUTS/`), 8-band Colour Mixer, Live Tone Tuner, and 6 Film Recipes + 2 custom SD slots.
-- **20 GX9-Exclusive Features**: Open Gate 4:3 30p (`3328×2496` 100M MP4), MP4 FHD 60p 42M bitrate unlock, V-Log L View Assist, Organic IQ, Hardware Split Toning, Hardware B&W Optical Filters, Super-Fine JPEG (95%/98%), Highlight-Weighted Metering (ETTR), Smoked-Glass Quick Film/LUT Floating Card (hold `AF/AE LOCK`), Clean Level Gauge & Half-Height Histogram, Exact Battery % & Voltage, and full Simplified Chinese / English UI.
+- **30 GX9-Exclusive Features**: 4:3 4K 30p Video (`3328×2496` 100M/125M MP4, 1:1 center readout), Real-Time 60fps Hardware Anamorphic Desqueeze (`1.33x–2.0x`), Ricoh GR-style Snap Focus, Live Body Temperature HUD, MP4 FHD `42M/50M` bitrate unlock, V-Log L View Assist, Organic IQ, Hardware Split Toning, Hardware B&W Optical Filters, Super-Fine JPEG (95%/98%), Highlight-Weighted Metering (ETTR), Smoked-Glass Quick Film/LUT Floating Card (hold `AF/AE LOCK`), Clean Level Gauge & Half-Height Histogram, Exact Battery % & Voltage, and 100% Simplified Chinese / English UI.
 - Standalone zero-dependency RAM loaders for **Android USB-OTG (29 KB APK)**, **macOS Universal**, **Windows x64**, and **Linux (`x64`/`arm64`)**, plus the full **GX9 QEMU Virtual Camera Emulator** (`emulator/`).
 </details>
 
@@ -125,7 +146,7 @@
 >
 > **不修改原始固件 · 不需要刷机 · 零变砖风险**：默认模式绝不擦写机身 NAND 闪存，绝不触碰传感器/防抖出厂校准分区，全程 100% 运行于易失性内存；随时抠电池 2~3 秒即可完全恢复 100% 纯原厂状态。**通过电脑或安卓手机引导一次后，只要不拔出电池，正常拨开关关机再开机都不会丢失 NOVA**（依赖机身原厂 DRAM 浅休眠，关机零额外耗电）。如需**拔换电池也免插线自动启动**，亦可选用仓库内置的零原厂字节本地固化底座套件 **[perm_installer/](perm_installer/README.md)**（支持四重防砖兜底与免电脑一键还原 100% 出厂原版）。
 
-**Hardware-accelerated film simulations, Real-Time 3D LUTs, In-Camera Hardware Digital ND (`ND2–ND8`), Open Gate 4:3 30p, cinema exposure tools, Android USB-OTG loader, and a full hardware-level QEMU virtual camera emulator for the Panasonic LUMIX DC-GX9 (DC-GX7 Mark III), Firmware V1.5.**
+**Hardware-accelerated film simulations, Real-Time 3D LUTs, In-Camera Hardware Digital ND (`ND2–ND8`), 4:3 4K 30p Video & Hardware Anamorphic Desqueeze, Ricoh-style Snap Focus, cinema exposure tools, Android USB-OTG loader, and a full hardware-level QEMU virtual camera emulator for the Panasonic LUMIX DC-GX9 (DC-GX7 Mark III), Firmware V1.5.**
 
 ---
 
@@ -169,9 +190,9 @@
 |---|---|
 | ![Film Recipes](docs/images/05_nova_recipes.png) | ![English UI Mode](docs/images/07_nova_english_looks.png) |
 
-| Open Gate 4:3 30p (`3328×2496`) & 4K Bitrate / 24.00p | V-Log L View Assist (Live V-709 Preview, Flat V-Log L Rec) |
+| 4:3 4K Video (`3328×2496`) & 4K Bitrate / 24.00p | V-Log L View Assist (Live V-709 Preview, Flat V-Log L Rec) |
 |---|---|
-| ![Open Gate 4:3 30p](docs/images/08_nova_video_opengate.png) | ![V-Log L View Assist](docs/images/09_nova_vlog_assist.png) |
+| ![4:3 4K Video](docs/images/08_nova_video_opengate.png) | ![V-Log L View Assist](docs/images/09_nova_vlog_assist.png) |
 
 | Highlight-Weighted Metering / ETTR (`Light / Std / Strong`) | Composition Guides, Silent Shutter Flash & Battery Readout |
 |---|---|
@@ -200,7 +221,7 @@
 ## Key Highlights
 
 > [!TIP]
-> ![Panasonic Real-Time LUT](https://img.shields.io/badge/NEW-Panasonic_Real--Time_LUT_%28.cube%29-FF6B35?style=flat-square) **Direct Support for Panasonic LUMIX Lab / LUMIX Club & Custom `.cube` Real-Time LUTs**: Drop any standard `17³ / 33³ / 65³` `.cube` file (renamed to 8.3 `.CUB`) into `SD:/LUTS/` and NOVA compiles it in-camera into Venus Engine's native **9×9×9 hardware 3D LUT** — live in EVF/LCD, full-res JPEGs, and 4K / Open Gate video! *(See the [step-by-step SD Card LUT Guide](#using-panasonic-real-time-luts--custom-cube-luts-sd-card) below.)*
+> ![Panasonic Real-Time LUT](https://img.shields.io/badge/NEW-Panasonic_Real--Time_LUT_%28.cube%29-FF6B35?style=flat-square) **Direct Support for Panasonic LUMIX Lab / LUMIX Club & Custom `.cube` Real-Time LUTs**: Drop any standard `17³ / 33³ / 65³` `.cube` file (renamed to 8.3 `.CUB`) into `SD:/LUTS/` and NOVA compiles it in-camera into Venus Engine's native **9×9×9 hardware 3D LUT** — live in EVF/LCD, full-res JPEGs, and 4K / 4:3 4K video! *(See the [step-by-step SD Card LUT Guide](#using-panasonic-real-time-luts--custom-cube-luts-sd-card) below.)*
 
 - ![Zero Brick Risk](https://img.shields.io/badge/SAFE-100%25_RAM--Only_%2F_Zero_Flashing-2EA043?style=flat-square) **100% Non-Destructive & RAM-Only**: Never writes to, erases, or modifies the camera's internal NAND Flash or factory calibration partitions. Pull the battery for 2–3 seconds and the camera is **100% stock** again *(default RAM-only boot mode)*.
   - ![Optional Permanent Base](https://img.shields.io/badge/OPTIONAL-Permanent_SD_Auto--Boot_Base-D97706?style=flat-square) **Optional Permanent SD Auto-Boot Base (No Phone/PC After Battery Swaps)**: Users who swap batteries frequently can optionally build and install the clean-room BYOF permanent SD auto-boot base in **[perm_installer/](perm_installer/README.md)** (0 Panasonic bytes/keys; guided wizard for macOS / Windows / Linux). Once installed, NOVA auto-boots whenever `GX9LDR.BIN` is on the SD card, removing the card returns to 100% stock, and `restore_stock` uninstalls back to bit-exact factory firmware without a PC (see **[Permanent SD Auto-Boot Guide](perm_installer/README.md)**).
@@ -284,7 +305,7 @@
 - **Overlays & Interface**: Cinema & social Frame Guides (`2.39:1` through `9:16` + `3:4`), outside dimming, Safe Area, Red Night Mode (LCD & EVF AVIO matrix), native capacitive touchscreen interception, real hardware shutter count (`0x03EB5A04`), Simplified Chinese & English UI
 
 ### GX9-Exclusive Additions (27 Features in `gx9-nova` V1.0.2D)
-1. **Open Gate 4:3 30p Video (`3328×2496` 100 Mbps MP4 + AAC)**: Minimal 9-site native Mode-4 pipeline (`Approach A`); activates automatically in MP4 4K 30p and restores cleanly when switching to 4K 24p or 4K Photo (**⚠️ Turn this Off for everyday still photography — see the Important Note below**).
+1. **4:3 4K Video (`3328×2496` 100/125 Mbps MP4 + AAC, ~1.56× 1:1 center crop)**: Minimal 9-site native Mode-4 anamorphic pipeline (`Approach A`) with `+15.6%` extra vertical FOV over 16:9 4K; activates automatically in MP4 4K 30p and restores cleanly when switching to 4K 24p or 4K Photo (**⚠️ Turn this Off for everyday still photography — see the Important Note below**).
 2. **V-Log L View Assist**: Displays a Panasonic V-709 monitoring curve on Live View while recording pure flat V-Log L.
 3. **Organic IQ**: Proportionally attenuates all 8 Venus Engine edge-sharpening bands + NR (`Light 50%` / `Cinema 20%` / `Zero Sharpening & NR Off`) to eliminate digital halos.
 4. **Hardware Split Toning**: Independent 6-colour Highlight & Shadow tinting with adjustable strength, baked directly into the hardware 3D LUT.
@@ -313,9 +334,9 @@
 27. **Universal Built-in & Hotshoe Flash Exposure Lock — FEL (`Exposure & Shutter → Flash Exp. Lock`: `OFF / Manual Key / Auto 1st Shot`, default `Manual Key`, *NEW in V1.0.2D*)**: Delivers **0-pre-flash, 1-frame zero-lag locked firing** across both the built-in pop-up xenon flash (penetrating Core-0's `S2`-latched `menu_cfg` copy and scaling the `0x0424DF9C` hardware IGBT duration LUT) and external M43 TTL hotshoe speedlights (`0x55 0x09` `1/8 EV` wire byte `0x0634F803`); coexists cleanly with `AF/AE LOCK` (short-press FEL when flash open vs. long-press 4-tab Floating Card), tracks native Flash Adjust (`±EV`) live, survives capacitor recharge windows, auto-unlocks on physical pop-down even with a charged 300V capacitor, and renders a top-bar `● FEL -- / 1/xx` capsule beneath `⚡` — paired with **`WFGD v1.0.7`** zero-reload 3D LUT / Waveform & FEL persistence across `[▶]` Photo Playback. *(Full guide: **[docs/NATIVE_MENU_1.0.2A.md](docs/NATIVE_MENU_1.0.2A.md)**)*
 
 > [!WARNING]
-> **⚠️ Important Note: Open Gate 4:3 30p & Still-Photo Live View Field of View**
-> - When the camera's video quality is set to **`MP4 4K 30P`** and **`Video → Open Gate`** is enabled in NOVA, the sensor runs in **4:3 central 1:1 video standby readout (`3568×2676`, ~`1.45×` crop / ~47% of sensor area)** even in `P / A / S / M` standby so pressing Record starts `3328×2496` 4:3 30p immediately. When you press the shutter to take a still photo, firmware switches to **full 20 MP sensor readout (`5184×3888`, also 4:3, `1.0×` full wide angle)**. As a result, **saved `.JPG` stills have the exact same 4:3 aspect ratio as Live View, but show a wider field of view than the Live View preview**.
-> - **Recommendation**: **Set `NOVA → Video → Open Gate` to `Off` during everyday still photography** (then press Playback once and half-press shutter, or turn the Mode Dial once, to refresh the sensor mode) so Live View returns to 100% full-sensor uncropped framing matching saved JPEGs 1:1. Re-enable it only when shooting 4:3 Open Gate 30p video.
+> **⚠️ Important Note: `4:3 4K Video` (`3328×2496`) Crop & Still-Photo Live View Field of View**
+> - When the camera's video quality is set to **`MP4 4K 30P`** and **`Video & Bitrate → 4:3 4K Video`** is enabled in NOVA, the sensor runs in **4:3 central 1:1 video standby readout (`3568×2676`, ~`1.56×` horizontal crop vs full sensor)** even in `P / A / S / M` standby so pressing Record starts `3328×2496` 4:3 30p immediately. When you press the shutter to take a still photo, firmware switches to **full 20 MP sensor readout (`5184×3888`, also 4:3, `1.0×` full wide angle)**. As a result, **saved `.JPG` stills have the exact same 4:3 aspect ratio as Live View, but show a wider field of view than the Live View preview**.
+> - **Recommendation**: **Set `NOVA → Video & Bitrate → 4:3 4K Video` to `OFF` during everyday still photography** (then press Playback once and half-press shutter, or turn the Mode Dial once, to refresh the sensor mode) so Live View returns to 100% full-sensor uncropped framing matching saved JPEGs 1:1. Re-enable it only when shooting 4:3 4K 30p video (or anamorphic lenses).
 
 ---
 
@@ -325,10 +346,10 @@ Every menu item that did not genuinely function on GX9 V1.5 hardware has been re
 
 | Upstream GX80 NOVA Item | Status on GX9 | Reason |
 |---|---|---|
-| **Hidden quality (FHD ALL-I)** | Removed | GX9's FHD H.264 encoder is hardware-capped at Level 4.2 (62.5 Mbps), causing dropped frames at 100M/200M; native 4K 100M & Open Gate 30p are superior. |
+| **Hidden quality (FHD ALL-I)** | Removed | GX9's FHD H.264 encoder is hardware-capped at Level 4.2 (62.5 Mbps), causing dropped frames at 100M/200M; native 4K 100M/125M & 4:3 4K 30p are superior. |
 | **USB webcam** | Removed | GX9 cannot charge/power over USB while powered on, and the GX80 UVC driver is not ported. |
 | **Lumix S9 Menu Theme (`-DNOVA_NO_S9`)** | Removed | Relies on GX80 private UI structures; removing it saves ~131 KB RAM and keeps native GX9 menus crisp. |
-| **Ultraviolet** (`Video`) | Removed | GX80 Open Gate UV workaround; not needed on GX9's native Mode-4 Open Gate 30p path. |
+| **Ultraviolet** (`Video`) | Removed | GX80-specific 4:3 video UV workaround; not needed on GX9's native Mode-4 4:3 4K 30p path. |
 | **Audio / Auto level control off** (`Video`) | Removed | Targeted a GX80 microphone RAM address (`0x1d6fd78`) that does not exist on GX9. |
 | **Camera menu theme** (`Interface`) | Removed | Relied on GX80-specific palette/resource packs (`p_theme()` stub). |
 | **NOVA Fn** (`Interface`) | Removed | Targeted GX80 Fn-key memory; screen lock is now handled natively by GX9's `Screen Lock`. |
@@ -434,7 +455,7 @@ You can load official **Panasonic LUMIX Lab / LUMIX Club** Real-Time LUTs or any
    - **Select the matching Base** (press **`Left` / `Right`** on the LUT or check the right-hand info panel):
      - **Rec.709 / Photo Style LUTs** (most film & creative LUTs): use **`Camera style`** (`相机风格`).
      - **V-Log / V-Log L LUTs** (e.g., Panasonic V-Log → Rec.709 cinema LUTs): use **`V-Log L`** (NOVA auto-detects filenames/titles containing `VLOG`, `V-LOG`, or `V709`, and you can toggle it manually per LUT).
-   - Adjust **Opacity** (`0–100%`) as needed — your custom LUT now runs live in the EVF/LCD, full-res JPEGs, and 4K/Open Gate video!
+   - Adjust **Opacity** (`0–100%`) as needed — your custom LUT now runs live in the EVF/LCD, full-res JPEGs, and 4K / 4:3 4K video!
 
 ---
 
