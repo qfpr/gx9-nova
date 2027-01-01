@@ -150,69 +150,35 @@
 
 ---
 
-## Screenshots (Captured Directly from the GX9 QEMU Hardware Emulator)
+## Screenshots (`Ver.1.0.6A` · Full English UI · Captured Directly from the GX9 QEMU Hardware Emulator)
 
-### `v1.0.2D` / `v1.0.2C` / `v1.0.2A` Native Stock-Menu Fusion + Flash Enhancement Suite + Live Waveform Edition (Latest)
+### Complete Feature-by-Feature Showcase (`v1.0.6A`)
 
-| `Exposure & Shutter → Built-in 1-Preflash & Flash Exp. Lock` (`v1.0.2D` `NEW`) | Pre-Shot Armed `● FEL --` Cyan Capsule Beneath Top-Bar `⚡` Icon |
+| Native Stock `MENU` 7th Root Tab `✨` → 6 Categories | `Colour & Film` (Film Sim, Live LUT, Film Recipes, Strength & WB) |
 |---|---|
-| ![Flash Suite Menu](docs/images/37_v102d_menu_flash_suite.png) | ![Live View FEL Armed Capsule](docs/images/38_v102d_liveview_fel_armed.png) |
+| ![NOVA 6 Categories English](docs/images/en/v106a_01_root_6cats.png) | ![Colour & Film English](docs/images/en/v106a_02_cat0_colour_film.png) |
 
-| Locked `● FEL 1/16` Amber Capsule (0-Preflash Instant Firing + Live `±EV`) | Factory Pure-Black `Version & Body Info [Ver.1.0.2D]` Screen |
+| `Tone & Grain` (Tone Tuner, Colour Mixer, Split Toning, Cinelike, B&W, Grain) | `Video & Bitrate` (`4:3 4K Video`, `Anamorphic desqueeze`, `4K/FHD Bitrate`, `4K 24p`, `V-Log Assist`) |
 |---|---|
-| ![Live View FEL Locked Capsule](docs/images/39_v102d_liveview_fel_locked.png) | ![Version & Body Info Ver.1.0.2D](docs/images/40_v102d_version_body_info.png) |
+| ![Tone & Grain English](docs/images/en/v106a_03_cat1_tone_quality.png) | ![Video & Bitrate English](docs/images/en/v106a_04_cat2_video_bitrate.png) |
 
-| `Viewfinder & Display → Live Waveform` (`v1.0.2C`) | `60+ fps` Touch-Draggable Live Luminance Waveform on Shooting OSD |
+| `Anamorphic desqueeze` Hardware 60fps Ratio Popup (`OFF / 1.33x–2.0x`) | `Exposure & Shutter` (`Snap focus`, `Highlight protect`, `Digital ND`, `Gyro Valley Shutter`, `TTL fast shutter`) |
 |---|---|
-| ![Live Waveform Menu Item](docs/images/33_v102c_menu_waveform.png) | ![Touch Dragging Live Waveform](docs/images/35_v102c_waveform_touch_drag.png) |
+| ![Anamorphic Desqueeze Popup English](docs/images/en/v106a_12_cat2_anamorphic_popup.png) | ![Exposure & Shutter English](docs/images/en/v106a_05_cat3_exposure_shutter.png) |
 
-| Stock Panasonic `MENU` with 7th Root Tab `✨` on Left Rail | Selecting `✨` Directly Expands 6 Categories (Zero Right-Side `ON`, 1:1 Stock Font/Icons) |
+| `Viewfinder & Display` (`Live waveform`, `Battery readout`, `Body temperature`) | `Operation & System` (`Quick LUT card`, `Before/After`, `Boot defaults`, `USB Mode`, `Language`) |
 |---|---|
-| ![Stock Rail with NOVA Icon](docs/images/19_v102a_stock_rail_nova_icon.png) | ![Rail Focus Expanding 6 Categories](docs/images/20_v102a_rail_focus_6cats.png) |
+| ![Viewfinder & Display English](docs/images/en/v106a_06_cat4_viewfinder_display.png) | ![Operation & System English](docs/images/en/v106a_07_cat5_system_ops.png) |
 
-| `Colour & Film` (Single-Page 8 Rows, 1:1 `34×33` `▶` Triangles & Linked Dimming) | Flattened 1-Tap `▶ Film Recipes` & Direct Text Film List (Zero 3D Canister Bloat) |
+| Factory Pure-Black `Version & Body Info [Ver.1.0.6A]` | Live View HUD (`Film Recipe` + `[SNAP]` Live DOF + `Body Temp` + `Battery % / V`) |
 |---|---|
-| ![Colour & Film Single Page](docs/images/22_v102a_cat0_colour_film.png) | ![Flattened Film Recipes](docs/images/24_v102a_recipes_flat.png) |
+| ![Version & Body Info English](docs/images/en/v106a_08_version_body_info.png) | ![Live View HUD English](docs/images/en/v106a_09_liveview_lut_snap_temp_batt.png) |
 
-> See all **22 high-resolution `v1.0.2D` / `v1.0.2C` / `v1.0.2A` simulator screenshots** (Flash Enhancement Suite & FEL HUD, Live Waveform menu/HUD/touch-drag, all 6 categories, direct text film list, horizontal slider popup, choice popups, and 100% English mode) in **[docs/NATIVE_MENU_1.0.2A.md](docs/NATIVE_MENU_1.0.2A.md)**.
-
-### Live-View HUDs, Quick Floating Card & Classic Standalone Card UI (`v1.0.0 – v1.0.2`)
-
-| NOVA Home Menu (7-Tab Layout) | 3D Film Stock Shelf (87 Built-in LUTs) |
+| `60fps` Smoked-Glass Floating Quick Card (Hold `AF/AE LOCK`, Unified Dual-Dial) | Live Luminance Waveform (`158×92`, Touch-Draggable on LCD & LVF) + Full HUD |
 |---|---|
-| ![NOVA Home Menu](docs/images/01_nova_home.png) | ![3D Film Stock Shelf](docs/images/02_nova_film_shelf.png) |
+| ![Floating Quick Card English](docs/images/en/v106a_10_liveview_float_card.png) | ![Live View Waveform English](docs/images/en/v106a_11_liveview_waveform.png) |
 
-| Looks & Cinelike D Flat Curve + Live Curve Panel | GX9-Exclusive Organic IQ, Super-Fine JPEG & Before/After |
-|---|---|
-| ![Looks & Cinelike D](docs/images/03_nova_looks.png) | ![GX9 Imaging Extensions](docs/images/04_nova_gx9_imaging.png) |
-
-| One-Tap Film Recipes (6 Presets + 2 Custom Slots) | Full English UI Mode (`Interface → Language → English`) |
-|---|---|
-| ![Film Recipes](docs/images/05_nova_recipes.png) | ![English UI Mode](docs/images/07_nova_english_looks.png) |
-
-| 4:3 4K Video (`3328×2496`) & 4K Bitrate / 24.00p | V-Log L View Assist (Live V-709 Preview, Flat V-Log L Rec) |
-|---|---|
-| ![4:3 4K Video](docs/images/08_nova_video_opengate.png) | ![V-Log L View Assist](docs/images/09_nova_vlog_assist.png) |
-
-| Highlight-Weighted Metering / ETTR (`Light / Std / Strong`) | Composition Guides, Silent Shutter Flash & Battery Readout |
-|---|---|
-| ![Highlight-Weighted ETTR](docs/images/10_nova_exposure_ettr.png) | ![Overlays & Battery Readout](docs/images/11_nova_overlays_guides.png) |
-
-| Custom Boot Default Snapshot (`A:\GX9BOOT.BIN`) | Live View with Real-Time LUT + Exact Battery Capsule |
-|---|---|
-| ![Boot Default Snapshot](docs/images/12_nova_tools_boot.png) | ![Live View LUT & Battery](docs/images/13_emu_liveview_lut_batt.png) |
-
-| Smoked-Glass Quick LUT Card + Clean Level Gauge + Half-Height Histogram | GX9 Virtual Camera Live View (Real `.RW2` ISP + 128-bin Histogram + NOVA Chip) |
-|---|---|
-| ![Quick LUT Card & Clean OSD](docs/images/14_emu_float_card.png) | ![GX9 Emulator Live View](docs/images/06_emu_liveview.png) |
-
-| In-Camera Hardware Digital ND (`ND2–ND8`, V1.0.1 `NEW`) | Live View ND Dimming, `• ND8` Capsule & 8-Petal Progress HUD |
-|---|---|
-| ![Digital ND Menu](docs/images/15_nova_digital_nd_menu.png) | ![Digital ND 8-Petal Progress](docs/images/16_emu_digital_nd_petals.png) |
-
-| Three New `Tools` Features (V1.0.2 `NEW`) | Left-Pillarbox Shake HUD (Stable White / Exceeded Red / Valley Armed Green) |
-|---|---|
-| ![Tools Menu V1.0.2](docs/images/17_nova_v102_tools_menu.png) | ![Shake HUD & Valley Shutter](docs/images/18_emu_steady_1a_1b_hud.png) |
+> See **[README_CN.md](README_CN.md)** for the complete **Simplified Chinese UI** screenshot set (`docs/images/zh/v106a_*.png`), and **[docs/NATIVE_MENU_1.0.2A.md](docs/NATIVE_MENU_1.0.2A.md)** for earlier native-menu & FEL design walkthroughs.
 
 > Based on upstream [NOVA](https://github.com/frxncyyy/nova) for the Lumix GX80/GX85 by **frxncyyy** — ported cleanly to the **DC-GX9 V1.5** Venus Engine architecture with extensive GX9-exclusive imaging features, zero NAND flash modification, and a complete virtual GX9 camera emulator.
 

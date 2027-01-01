@@ -149,69 +149,35 @@
 
 ---
 
-## 实机仿真截图（直接截取自 GX9 QEMU 硬件仿真器）
+## 实机仿真截图（`Ver.1.0.6A` · 全简体中文界面 · 直接截取自 GX9 QEMU 硬件仿真器）
 
-### `v1.0.2D` / `v1.0.2C` / `v1.0.2A` 松下原厂菜单原生融合 + 闪光灯增强套件 + 实时亮度波形图版界面（最新）
+### 全功能分类与实时取景完整对照（`v1.0.6A`）
 
-| `曝光与快门 → 内闪单次预闪 & 闪光曝光锁`（`v1.0.2D` `NEW`） | 闪光曝光锁拍前待命 `● FEL --`（顶栏 `⚡` 图标正下方青色胶囊） |
+| 松下原厂 `MENU` 左侧第 7 根图标 `✨` → 展开 6 大分类 | `色彩与胶片`（胶片模拟、实时 LUT、胶片配方、强度与白平衡） |
 |---|---|
-| ![闪光灯增强套件菜单](docs/images/37_v102d_menu_flash_suite.png) | ![FEL 待命状态青色胶囊](docs/images/38_v102d_liveview_fel_armed.png) |
+| ![NOVA 6大分类 中文](docs/images/zh/v106a_01_root_6cats.png) | ![色彩与胶片 中文](docs/images/zh/v106a_02_cat0_colour_film.png) |
 
-| 闪光曝光锁功率已锁定 `● FEL 1/16`（零预闪瞬发 + 联动 `±EV`） | 松下纯黑橙框 `版本与机身信息 [Ver.1.0.2D]` |
+| `影调与颗粒`（色调调节、色彩混合器、分离色调、Cinelike、黑白滤镜、颗粒） | `视频与码率`（`4:3 4K 录像`、`变形镜头还原`、`4K/FHD 码率`、`4K 24p`、`V-Log 监看还原`） |
 |---|---|
-| ![FEL 锁定功率琥珀金胶囊](docs/images/39_v102d_liveview_fel_locked.png) | ![版本与机身信息 Ver.1.0.2D](docs/images/40_v102d_version_body_info.png) |
+| ![影调与颗粒 中文](docs/images/zh/v106a_03_cat1_tone_quality.png) | ![视频与码率 中文](docs/images/zh/v106a_04_cat2_video_bitrate.png) |
 
-| `取景辅助与显示 → 实时波形图`（`v1.0.2C`） | 实时取景半透明亮度波形图 + `60+ fps` 触屏自由拖拽定位 |
+| `变形镜头还原` 60fps 硬件拉伸倍率选择（`关 / 1.33x–2.0x`） | `曝光与快门`（`快拍对焦`、`高光保护`、`数字 ND`、`波谷快门`、`TTL 极速快门`） |
 |---|---|
-| ![实时波形图菜单项](docs/images/33_v102c_menu_waveform.png) | ![触屏拖拽实时波形图](docs/images/35_v102c_waveform_touch_drag.png) |
+| ![变形镜头还原弹窗 中文](docs/images/zh/v106a_12_cat2_anamorphic_popup.png) | ![曝光与快门 中文](docs/images/zh/v106a_05_cat3_exposure_shutter.png) |
 
-| 原厂 `MENU` 左侧根栏原生嵌印第 7 图标 `✨` | 选中 `✨` 直接展开 6 大二级分类（无右侧冗余 `ON`，1:1 原厂图标/字号） |
+| `取景辅助与显示`（`实时波形图`、`电池电量显示`、`机身温度显示`） | `操作与系统`（`快捷浮窗`、`原图对比`、`开机默认状态`、`USB 模式`、`语言`） |
 |---|---|
-| ![原厂菜单嵌印 NOVA 根图标](docs/images/19_v102a_stock_rail_nova_icon.png) | ![根栏选中 NOVA 展开 6 大分类](docs/images/20_v102a_rail_focus_6cats.png) |
+| ![取景辅助与显示 中文](docs/images/zh/v106a_06_cat4_viewfinder_display.png) | ![操作与系统 中文](docs/images/zh/v106a_07_cat5_system_ops.png) |
 
-| `色彩与胶片`（单页 8 项，1:1 `34×33` `▶` 三角与父子联动置灰） | `▶ 胶片模拟` 去 3D 实物图纯文字直选 + `▶ 胶片配方` 扁平化一页直达 |
+| 松下原厂纯黑橙框 `版本与机身信息 [Ver.1.0.6A]` | 实时取景 HUD（`胶片配方` + `[SNAP]` 实时景深 + `机身温度` + `电池 % / 电压`） |
 |---|---|
-| ![色彩与胶片单页](docs/images/22_v102a_cat0_colour_film.png) | ![胶片配方扁平化列表](docs/images/24_v102a_recipes_flat.png) |
+| ![版本与机身信息 中文](docs/images/zh/v106a_08_version_body_info.png) | ![实时取景 HUD 中文](docs/images/zh/v106a_09_liveview_lut_snap_temp_batt.png) |
 
-> 更多 `v1.0.2D` / `v1.0.2C` / `v1.0.2A` 闪光曝光锁、实时波形图、全部 6 大分类、纯文字胶片直选列表、滑条弹窗、选择弹窗与英文界面共 **22 张高清截图** 详见 **[docs/zh/NATIVE_MENU_1.0.2A.md](docs/zh/NATIVE_MENU_1.0.2A.md)**。
-
-### 取景 HUD、快捷浮窗与经典独立卡片版（`v1.0.0 – v1.0.2`）截图
-
-| NOVA 7 标签页主屏 | 3D 胶片暗盒架（内置 87 款胶片 LUT） |
+| `60fps` 半透明悬浮快捷窗（长按 `AF/AE LOCK`，统一双波轮控制） | 实时亮度波形图（`158×92`，LCD/LVF 触屏拖拽）+ 全量取景 HUD |
 |---|---|
-| ![NOVA 主屏](docs/images/01_nova_home.png) | ![3D 胶片暗盒架](docs/images/02_nova_film_shelf.png) |
+| ![悬浮快捷窗 中文](docs/images/zh/v106a_10_liveview_float_card.png) | ![实时亮度波形图 中文](docs/images/zh/v106a_11_liveview_waveform.png) |
 
-| 风格微调、`Cinelike D 平坦曲线` 与实时曲线预览 | GX9 独占：有机画质、JPEG 98% 与一键原图对比 |
-|---|---|
-| ![风格微调](docs/images/03_nova_looks.png) | ![GX9 独占画质扩展](docs/images/04_nova_gx9_imaging.png) |
-
-| 一键胶片配方（6 套预设 + 2 个自定义槽位） | 100% 纯英文界面模式（`界面 → 语言 → English`） |
-|---|---|
-| ![一键胶片配方](docs/images/05_nova_recipes.png) | ![纯英文界面](docs/images/07_nova_english_looks.png) |
-
-| 4:3 4K 录像（`3328×2496`）与 4K 码率 / 真 24.00p | V-Log L 监看还原（取景 V-709 还原，录制保持纯灰片） |
-|---|---|
-| ![4:3 4K 录像](docs/images/08_nova_video_opengate.png) | ![V-Log 监看还原](docs/images/09_nova_vlog_assist.png) |
-
-| 高光保护自动曝光 ETTR（轻度 / 标准 / 强） | 构图辅助线、静音快门闪框与精确电池电量显示 |
-|---|---|
-| ![高光保护 ETTR](docs/images/10_nova_exposure_ettr.png) | ![构图辅助线与电池电量](docs/images/11_nova_overlays_guides.png) |
-
-| 自定义开机默认状态快照（`A:\GX9BOOT.BIN`） | 实时 LUT 取景 + 右上角精确电池电量胶囊 |
-|---|---|
-| ![开机默认状态](docs/images/12_nova_tools_boot.png) | ![实时 LUT 与电池电量取景](docs/images/13_emu_liveview_lut_batt.png) |
-
-| 取景快捷半透明浮窗 + 极简无黑底水平仪 + 半高直方图 | GX9 虚拟相机实时取景（真实 `.RW2` RAW 虚拟 ISP + 128-bin 实时直方图 + NOVA 状态标签） |
-|---|---|
-| ![取景快捷浮窗与清爽 OSD](docs/images/14_emu_float_card.png) | ![GX9 仿真器实时取景](docs/images/06_emu_liveview.png) |
-
-| 机内硬件数字 ND（`ND2–ND8`，V1.0.1 `NEW`） | 实时取景压暗、左上角 `• ND8` 胶囊与中央八花瓣采集进度 |
-|---|---|
-| ![数字 ND 菜单](docs/images/15_nova_digital_nd_menu.png) | ![数字 ND 八花瓣进度](docs/images/16_emu_digital_nd_petals.png) |
-
-| `工具` 菜单新增三项功能（V1.0.2 `NEW`） | 左侧黑边半按手抖提示 HUD（稳定白 / 超标红 / 波谷等待绿帽） |
-|---|---|
-| ![工具菜单 V1.0.2](docs/images/17_nova_v102_tools_menu.png) | ![半按手抖提示与波谷快门 HUD](docs/images/18_emu_steady_1a_1b_hud.png) |
+> 完整 **全英文界面对照截图**（`docs/images/en/v106a_*.png`）见 **[README.md](README.md)**；早期原生菜单融合与闪光灯 FEL 专题详解见 **[docs/zh/NATIVE_MENU_1.0.2A.md](docs/zh/NATIVE_MENU_1.0.2A.md)**。
 
 > 基于上游 **frxncyyy** 开发的 GX80/GX85 版 [NOVA](https://github.com/frxncyyy/nova) 深度移植至 **DC-GX9 V1.5** Venus 引擎架构，补充了大量 GX9 独占影像功能、零刷机安卓手机引导器与完整硬件级仿真器。
 
