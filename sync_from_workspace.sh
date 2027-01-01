@@ -38,6 +38,8 @@ cp "$WS/nova/build_nova.sh" \
    "$WS/nova/run_nova.sh" \
    "$WS/nova/run_nova_natmenu.sh" \
    "$WS/tools/build_gx9_natmenu.py" \
+   "$WS/tools/build_gx9_v104a.py" \
+   "$WS/tools/build_gx9_v105a.py" \
    "$WS/tools/"*gx9_nd*.py \
    "$WS/tools/"*gx9_is*.py \
    "$WS/tools/check_gx9_v102_steady_usb.py" \
@@ -78,7 +80,8 @@ done
 for f in GX9-NOVA-v1.0.2.zip GX9-NOVA-v1.0.2.zip.sha256 \
          GX9-NOVA-v1.0.2A.zip GX9-NOVA-v1.0.2A.zip.sha256 \
          GX9-NOVA-v1.0.2C.zip GX9-NOVA-v1.0.2C.zip.sha256 \
-         GX9-NOVA-v1.0.2D.zip GX9-NOVA-v1.0.2D.zip.sha256; do
+         GX9-NOVA-v1.0.2D.zip GX9-NOVA-v1.0.2D.zip.sha256 \
+         GX9-NOVA-v1.0.5A.zip GX9-NOVA-v1.0.5A.zip.sha256; do
   if [ -f "$WS/dist/$f" ]; then
     cp "$WS/dist/$f" "$HERE/release_assets/"
   fi
@@ -91,6 +94,9 @@ if [ -f "$WS/_build/gx9_nova/releases/1.0.2C/GX9LDR.BIN" ]; then
 fi
 if [ -f "$WS/_build/gx9_nova/releases/1.0.2D/GX9LDR.BIN" ]; then
   cp "$WS/_build/gx9_nova/releases/1.0.2D/GX9LDR.BIN" "$HERE/release_assets/GX9LDR-v1.0.2D.BIN"
+fi
+if [ -f "$WS/_build/gx9_nova/releases/1.0.5A/GX9LDR.BIN" ]; then
+  cp "$WS/_build/gx9_nova/releases/1.0.5A/GX9LDR.BIN" "$HERE/release_assets/GX9LDR-v1.0.5A.BIN"
 fi
 
 echo "==> Running clean-room pre-push audit (checking for unexpected binaries)..."
