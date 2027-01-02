@@ -13,7 +13,6 @@ payloads, scripts, JSON, and Markdown docs) to cryptographically prove:
 from __future__ import annotations
 
 import hashlib
-import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
